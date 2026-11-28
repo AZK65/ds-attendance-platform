@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { enforceCarClassGap } from '@/lib/car-class-gap-enforce'
 import { scheduleReminderFromEvent } from '@/lib/in-car-reminders'
+import { projectTruckCalendar } from '@/lib/truck-calendar-numbering'
 
 const BASE_URL = 'https://api.teamup.com'
 
@@ -41,7 +42,7 @@ export async function GET(request: NextRequest) {
     }
 
     const data = await res.json()
-    return NextResponse.json(data.events || [])
+    return NextResponse.json(await projectTruckCalendar(data.events || []))
   } catch (error) {
     console.error('Failed to fetch events:', error)
     return NextResponse.json(

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import PDFDocument from 'pdfkit'
 import { BRAND } from '@/lib/brand'
 import { drawPdfKitLetterhead, usePdfKitChrome } from '@/lib/brand-assets'
+import { truckClassRange } from '@/lib/truck-class-numbering'
 
 const SCHOOL_INFO = {
   name: 'QAZI DRIVING SCHOOL',
@@ -17,6 +18,8 @@ interface TruckClassPDF {
   endTime: string    // "10:00"
   isExam: boolean
   examLocation: string | null
+  classNumber?: number | null
+  classNumberEnd?: number | null
 }
 
 function formatTimeDisplay(time: string): string {
@@ -147,7 +150,7 @@ export async function POST(request: NextRequest) {
         doc.text('EXAM', x, y + 9, { width: colWidths.index })
       } else {
         doc.fillColor(BRAND.green700)
-        doc.text(String(classNumber), x, y + 9, { width: colWidths.index })
+        doc.text(truckClassRange(cls.classNumber ?? classNumber, cls.classNumberEnd), x, y + 9, { width: colWidths.index })
       }
       x += colWidths.index
 
@@ -185,7 +188,7 @@ export async function POST(request: NextRequest) {
     const regularCount = classes.filter(c => !c.isExam).length
     const examCount = classes.filter(c => c.isExam).length
     doc.fontSize(10).font('Helvetica').fillColor('#374151')
-    doc.text(`Total: ${regularCount} class${regularCount !== 1 ? 'es' : ''}${examCount > 0 ? ` + ${examCount} exam${examCount !== 1 ? 's' : ''}` : ''}`, 50)
+    doc.text(`Total: ${regularCount} practical booking${regularCount !== 1 ? 's' : ''}${examCount > 0 ? ` + ${examCount} exam${examCount !== 1 ? 's' : ''}` : ''}`, 50)
 
     // Footer
     doc.moveDown(2)

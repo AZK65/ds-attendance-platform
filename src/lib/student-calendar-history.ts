@@ -31,12 +31,13 @@ export function calendarEventBelongsToStudent(event: StudentCalendarEvent, ident
 
 export async function loadStudentCalendarHistory(identity: {
   phone?: string; studentName?: string; groupName?: string
-}, now = new Date()): Promise<StudentCalendarEvent[]> {
+}, now = new Date(), options: { fresh?: boolean; endDate?: string } = {}): Promise<StudentCalendarEvent[]> {
   const apiKey = process.env.TEAMUP_API_KEY
   const calendarKey = process.env.TEAMUP_CALENDAR_KEY
   if (!apiKey || !calendarKey) throw new Error('Calendar connection is not configured')
   const end = new Date(now)
   end.setUTCMonth(end.getUTCMonth() + 3)
+  if (options.endDate && options.endDate > end.toISOString().slice(0, 10)) end.setTime(new Date(`${options.endDate}T12:00:00Z`).getTime())
   const queries = new Set<string>()
   const phone = phoneLast10(identity.phone)
   if (phone) queries.add(phone)
@@ -50,7 +51,8 @@ export async function loadStudentCalendarHistory(identity: {
     url.searchParams.set('endDate', end.toISOString().slice(0, 10))
     if (query) url.searchParams.set('query', query)
     const response = await fetch(url, {
-      headers: { 'Teamup-Token': apiKey }, next: { revalidate: 60 },
+      headers: { 'Teamup-Token': apiKey },
+      ...(options.fresh ? { cache: 'no-store' as const } : { next: { revalidate: 60 } }),
       signal: AbortSignal.timeout(30_000),
     })
     if (!response.ok) throw new Error(`Calendar history unavailable (${response.status})`)
