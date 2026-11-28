@@ -4,6 +4,8 @@ import { createStudent } from '@/lib/external-db'
 import { sendEmailViaResend, getEmailSender } from '@/lib/email'
 import { emailLogoAttachment } from '@/lib/brand-assets'
 import { registrationConfirmedEmailHtml } from '@/lib/document-emails'
+import { registrationApprovalDetails } from '@/lib/registration-approval'
+import { ADMIN_SID_COOKIE } from '@/lib/admin-token'
 
 // POST /api/registrations/[id]/confirm — Admin confirms a submitted registration → writes to MySQL
 export async function POST(
@@ -19,11 +21,22 @@ export async function POST(
       return NextResponse.json({ error: 'Registration not found' }, { status: 404 })
     }
 
+    // Retrying a successful approval must not create another student or email.
+    if (registration.status === 'confirmed' && registration.externalId) {
+      return NextResponse.json({ success: true, studentId: registration.externalId, alreadyConfirmed: true })
+    }
     if (registration.status !== 'submitted') {
       return NextResponse.json(
         { error: 'Can only confirm submitted registrations' },
         { status: 400 }
       )
+    }
+
+    let approval
+    try {
+      approval = registrationApprovalDetails(registration.paymentStatus, body)
+    } catch (error) {
+      return NextResponse.json({ error: error instanceof Error ? error.message : 'Invalid approval' }, { status: 400 })
     }
 
     // Admin may have edited fields — use provided overrides or fall back to stored values
@@ -48,6 +61,8 @@ export async function POST(
         status: 'confirmed',
         confirmedAt: new Date(),
         externalId: result.insertId,
+        ...approval,
+        manualApprovalSessionId: approval.manualApprovalReason ? request.cookies.get(ADMIN_SID_COOKIE)?.value || 'internal-staff' : null,
         // Persist any admin edits
         ...(body.fullName && { fullName: body.fullName }),
         ...(body.phoneNumber && { phoneNumber: body.phoneNumber }),

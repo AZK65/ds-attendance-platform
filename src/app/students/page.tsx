@@ -1,6 +1,7 @@
 'use client'
 
 import { MorphText } from '@/components/ui/morph-text'
+import { MANUAL_APPROVAL_REASONS, type ManualApprovalReason } from '@/lib/registration-approval'
 
 import { useState, useEffect, useRef, useCallback, useMemo, Suspense } from 'react'
 import { useSearchParams } from 'next/navigation'
@@ -392,6 +393,9 @@ function StudentsPage() {
 
   // Review state
   const [reviewingRegistration, setReviewingRegistration] = useState<Registration | null>(null)
+  const [manualApproval, setManualApproval] = useState(false)
+  const [approvalReason, setApprovalReason] = useState<ManualApprovalReason | ''>('')
+  const [approvalNote, setApprovalNote] = useState('')
   const [reviewFormData, setReviewFormData] = useState<ReviewFormData>({
     fullName: '', phoneNumber: '', permitNumber: '', fullAddress: '',
     city: '', postalCode: '', dob: '', email: '',
@@ -962,10 +966,10 @@ function StudentsPage() {
 
   // Confirm registration mutation
   const confirmMutation = useMutation({
-    mutationFn: async ({ id, ...fields }: ReviewFormData & { id: string }) => {
+    mutationFn: async ({ id, ...fields }: ReviewFormData & { id: string; manualApproval?: boolean; approvalReason?: string; approvalNote?: string }) => {
       // 1. Capture the Clover $250 auth (no-op if already captured or never auth'd).
       const reg = reviewingRegistration
-      if (reg?.paymentStatus === 'authorized') {
+      if (!fields.manualApproval && reg?.paymentStatus === 'authorized') {
         const capRes = await fetch(`/api/registrations/${id}/capture`, { method: 'POST' })
         if (!capRes.ok) {
           const err = await capRes.json().catch(() => ({}))
@@ -1147,6 +1151,9 @@ function StudentsPage() {
   }
 
   const openReview = (reg: Registration) => {
+    setManualApproval(false)
+    setApprovalReason('')
+    setApprovalNote('')
     setReviewingRegistration(reg)
     setReviewFormData({
       fullName: reg.fullName || '',
@@ -2897,6 +2904,29 @@ function StudentsPage() {
 
               <PaymentStatusBlock reg={reviewingRegistration} />
 
+              {!['authorized', 'captured', 'cash-paid'].includes(reviewingRegistration.paymentStatus || '') && (
+                <section className="rounded-lg border p-4 space-y-4" aria-label="Manual approval">
+                  <label className="flex items-center gap-2 text-sm font-medium cursor-pointer">
+                    <input type="checkbox" checked={manualApproval} disabled={confirmMutation.isPending} onChange={e => { setManualApproval(e.target.checked); confirmMutation.reset() }} />
+                    Approve manually without online payment
+                  </label>
+                  {manualApproval && <>
+                    <div className="space-y-2">
+                      <Label htmlFor="approval-reason">Reason</Label>
+                      <select id="approval-reason" className="w-full rounded-md border bg-background p-2 text-sm" value={approvalReason} disabled={confirmMutation.isPending} onChange={e => setApprovalReason(e.target.value as ManualApprovalReason)}>
+                        <option value="">Choose a reason</option>
+                        {Object.entries(MANUAL_APPROVAL_REASONS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+                      </select>
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="approval-note">{approvalReason === 'other' ? 'Payment arrangement' : 'Note (optional)'}</Label>
+                      <Input id="approval-note" value={approvalNote} maxLength={500} disabled={confirmMutation.isPending} onChange={e => setApprovalNote(e.target.value)} placeholder="Payment reference or staff note" />
+                    </div>
+                    <p className="text-sm text-muted-foreground">No card will be charged. Record any payment on the invoice to update the student’s balance.</p>
+                  </>}
+                </section>
+              )}
+
               {confirmMutation.error && (
                 <p className="text-sm text-destructive">
                   {confirmMutation.error.message || 'Failed to confirm'}
@@ -2919,7 +2949,7 @@ function StudentsPage() {
                     ? 'Reject & void hold'
                     : 'Reject'}
                 </Button>
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-2">
                   <Button
                     variant="outline"
                     onClick={() => setReviewingRegistration(null)}
@@ -2928,23 +2958,22 @@ function StudentsPage() {
                     Cancel
                   </Button>
                   <Button
-                    onClick={() => confirmMutation.mutate({ id: reviewingRegistration.id, ...reviewFormData })}
+                    onClick={() => confirmMutation.mutate({ id: reviewingRegistration.id, ...reviewFormData, manualApproval, approvalReason, approvalNote })}
                     disabled={
                       confirmMutation.isPending
                       || rejectMutation.isPending
-                      || reviewingRegistration.paymentStatus === 'failed'
-                      || reviewingRegistration.paymentStatus === 'checkout_pending'
+                      || (manualApproval ? !approvalReason || (approvalReason === 'other' && !approvalNote.trim()) : ['failed', 'checkout_pending'].includes(reviewingRegistration.paymentStatus || ''))
                     }
                   >
                     {confirmMutation.isPending ? (
                       <>
                         <Loader2 className="h-4 w-4 animate-spin mr-2" />
-                        {reviewingRegistration.paymentStatus === 'authorized' ? 'Charging…' : 'Confirming…'}
+                        {!manualApproval && reviewingRegistration.paymentStatus === 'authorized' ? 'Charging…' : 'Confirming…'}
                       </>
                     ) : (
                       <>
                         <CheckCircle className="h-4 w-4 mr-2" />
-                        {reviewingRegistration.paymentStatus === 'authorized'
+                        {manualApproval ? 'Approve manually' : reviewingRegistration.paymentStatus === 'authorized'
                           ? 'Approve & charge $250'
                           : reviewingRegistration.paymentStatus === 'checkout_pending'
                             ? 'Waiting for Clover payment'
@@ -3419,7 +3448,7 @@ function PaymentStatusBlock({ reg }: { reg: Registration }) {
       <div className="rounded-lg border border-amber-300 bg-amber-50/60 px-3 py-2.5">
         <p className="text-sm font-medium text-amber-800">Clover checkout opened — waiting for payment</p>
         <p className="text-[11px] text-muted-foreground mt-0.5">
-          The registration is saved, but Clover has not reported a successful payment yet. Approve the student after this changes to paid.
+          Clover has not reported a successful payment. If the student paid another way, choose manual approval below.
         </p>
       </div>
     )
@@ -3438,7 +3467,7 @@ function PaymentStatusBlock({ reg }: { reg: Registration }) {
     <div className="rounded-lg border border-red-400 bg-red-50/70 dark:bg-red-950/30 px-3 py-2.5">
       <p className="text-sm font-medium text-red-700 dark:text-red-300">✗ Card payment failed — registration UNPAID</p>
       <p className="text-[11px] text-muted-foreground mt-0.5">
-        The student's card did not authorize. They will need to retry the payment before you can confirm them.
+        The card did not authorize. The student can retry online, or staff can approve manually for another payment arrangement.
       </p>
       {reg.paymentError && (
         <p className="text-[11px] text-red-700/80 mt-1 font-mono">{reg.paymentError}</p>

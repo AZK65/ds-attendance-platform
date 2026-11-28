@@ -581,6 +581,10 @@ model StudentRegistration {
   expiresAt      DateTime
   submittedAt    DateTime?
   confirmedAt    DateTime?
+  // Staff approval is separate from payment: no receipt or paid balance is inferred.
+  manualApprovalReason String?
+  manualApprovalNote String?
+  manualApprovalSessionId String?
   externalId     Int?
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
