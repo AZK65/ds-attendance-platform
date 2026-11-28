@@ -279,7 +279,12 @@ export async function POST() {
       if (existing) {
         // Check if event was modified (time or title changed)
         const timeChanged = existing.startDt !== event.start_dt || existing.endDt !== event.end_dt
-        const titleChanged = existing.title !== event.title
+        // Renumbering is not a reschedule. Never send a false "class updated"
+        // notification when only the practical sequence/range was corrected.
+        const withoutTruckNumber = (title: string) => title.replace(/^(Truck Class)\s+\d+(?:\s*[-–]\s*\d+)?/i, '$1 #')
+        const numberOnlyChange = /^Truck Class\s+\d/i.test(event.title)
+          && withoutTruckNumber(existing.title) === withoutTruckNumber(event.title)
+        const titleChanged = existing.title !== event.title && !numberOnlyChange
 
         if (timeChanged || titleChanged) {
           const studentName = extractStudentName(event.notes || '') || 'Student'
@@ -421,7 +426,7 @@ export async function POST() {
           // No change — just update lastSeen
           await prisma.teamupEventSnapshot.update({
             where: { eventId },
-            data: { lastSeen: new Date() },
+            data: { lastSeen: new Date(), ...(numberOnlyChange ? { title: event.title, notes: event.notes || '' } : {}) },
           })
         }
       } else {

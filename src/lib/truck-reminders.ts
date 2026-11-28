@@ -177,7 +177,7 @@ function whenPhrase(sendAt: Date, classDateISO: string): string {
 function classNumberToken(value: string | number | null | undefined): string | null {
   if (value === null || value === undefined) return null
   const text = String(value).trim()
-  if (!/^\d+$/.test(text)) return null
+  if (!/^\d+(?:[-–]\d+)?$/.test(text)) return null
   return text
 }
 
@@ -290,8 +290,11 @@ export function truckSessionFromEvent(input: {
   if (!isIsoDate(date) || !startTime || !endTime) return null
   const examLocation = notes.match(/Exam:\s*([^\n]+)/i)?.[1]?.trim() || null
   const isExam = /Exam:/i.test(notes) || /^Truck Exam\b/i.test(title.trim())
-  const classNumber = notes.match(/ClassNumber:\s*(\d+)/i)?.[1]
-    || title.match(/Truck Class\s+(\d+)/i)?.[1]
+  const firstNumber = notes.match(/ClassNumber:\s*(\d+)/i)?.[1]
+  const lastNumber = notes.match(/ClassNumberEnd:\s*(\d+)/i)?.[1]
+  const classNumber = (firstNumber && lastNumber && Number(lastNumber) > Number(firstNumber) ? `${firstNumber}-${lastNumber}` : null)
+    || title.match(/Truck Class\s+(\d+(?:[-–]\d+)?)/i)?.[1]
+    || firstNumber
     || null
   return {
     kind: isExam ? 'exam' : 'class',
@@ -415,7 +418,7 @@ function resolveQueuedSession(row: QueuedTruckReminderRow): ResolvedSession | nu
       : null
   if (!kind) return null
   const classNumber = kind === 'class'
-    ? (message.match(/Truck Class\s+(\d+)/i)?.[1] ?? (row.moduleNumber != null ? String(row.moduleNumber) : null))
+    ? (message.match(/Truck Class\s+(\d+(?:[-–]\d+)?)/i)?.[1] ?? (row.moduleNumber != null ? String(row.moduleNumber) : null))
     : null
   const examLocation = kind === 'exam' ? parseExamLocation(message) : null
   const messageTime = displayTimeToHHMM(message)

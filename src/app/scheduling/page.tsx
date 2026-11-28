@@ -173,7 +173,12 @@ interface TruckClassRow {
   isExam: boolean
   examLocation: string
   classNumber: number | null
+  classNumberEnd?: number | null
 }
+
+const truckNumberLabel = (row: Pick<TruckClassRow, 'classNumber' | 'classNumberEnd'>) =>
+  row.classNumberEnd && row.classNumber && row.classNumberEnd > row.classNumber
+    ? `${row.classNumber}-${row.classNumberEnd}` : String(row.classNumber ?? '?')
 
 const EXAM_LOCATIONS = ['Laval', 'Joliette', 'Saint-Jérôme', 'Longueuil']
 
@@ -1337,40 +1342,22 @@ function SchedulingPage() {
   }
 
   const prepareTruckPreview = async () => {
-    const regular = truckForm.classes.filter(cls => !cls.isExam)
-    const usesDefaultSequence = regular.every((cls, index) => cls.classNumber === index + 1)
-
-    if (usesDefaultSequence && truckForm.studentPhone) {
-      try {
-        const params = new URLSearchParams({
-          phone: truckForm.studentPhone,
-          studentName: truckForm.studentName,
-        })
-        const res = await fetch(`/api/scheduling/student-events?${params}`)
-        if (res.ok) {
-          const studentEvents: TeamupEvent[] = await res.json()
-          const highestExisting = studentEvents.reduce((highest, event) => {
-            if (!isTruckClass(event)) return highest
-            return Math.max(highest, parseTruckClassNumberFromNotes(event.notes) || 0)
-          }, 0)
-
-          if (highestExisting > 0) {
-            let offset = 0
-            setTruckForm(prev => ({
-              ...prev,
-              classes: prev.classes.map(cls => cls.isExam
-                ? cls
-                : { ...cls, classNumber: highestExisting + (++offset) }
-              ),
-            }))
-          }
-        }
-      } catch (error) {
-        console.error('Failed to determine next truck class number:', error)
-      }
+    setTruckCreating(true)
+    setTruckDuplicateError(null)
+    try {
+      const res = await fetch('/api/scheduling/truck-classes', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...truckForm, subcalendarId: Number(truckForm.subcalendarId), previewOnly: true }),
+      })
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error || 'Unable to verify class numbering. Please retry.')
+      setTruckForm(prev => ({ ...prev, classes: data.classes }))
+      setTruckStep('preview')
+    } catch (error) {
+      setTruckDuplicateError([error instanceof Error ? error.message : 'Unable to load class history. Please retry.'])
+    } finally {
+      setTruckCreating(false)
     }
-
-    setTruckStep('preview')
   }
 
   // Bulk car class helpers
@@ -1535,6 +1522,8 @@ function SchedulingPage() {
         setTruckDuplicateError(data.duplicates || ['Duplicate classes detected'])
         setTruckNotifyStatus(null)
       } else {
+        const data = await res.json().catch(() => ({}))
+        setTruckDuplicateError([data.error || 'Unable to create truck classes. Please retry.'])
         setTruckNotifyStatus('failed')
       }
     } catch {
@@ -1560,6 +1549,8 @@ function SchedulingPage() {
             endTime: c.endTime,
             isExam: c.isExam,
             examLocation: c.isExam ? c.examLocation : null,
+            classNumber: c.classNumber,
+            classNumberEnd: c.classNumberEnd,
           })),
         }),
       })
@@ -1604,6 +1595,7 @@ function SchedulingPage() {
           isExam,
           examLocation: examLoc,
           classNumber: isExam ? null : classNum,
+          classNumberEnd: Number(stripHtml(ev.notes || '').match(/ClassNumberEnd:\s*(\d+)/)?.[1]) || classNum,
         }
       })
 
@@ -1630,6 +1622,7 @@ function SchedulingPage() {
           isExam,
           examLocation: examLoc,
           classNumber: isExam ? null : classNum,
+          classNumberEnd: Number(stripHtml(ev.notes || '').match(/ClassNumberEnd:\s*(\d+)/)?.[1]) || classNum,
         }
       })
 
@@ -3231,7 +3224,7 @@ function SchedulingPage() {
             const isTruck = isTruckClass(selectedEvent)
             const isExam = isTruckExam(selectedEvent)
             const examLocation = parseExamLocationFromNotes(selectedEvent.notes)
-            const truckClassNum = parseTruckClassNumberFromNotes(selectedEvent.notes)
+            const truckClassNum = truckNumberLabel({ classNumber: parseTruckClassNumberFromNotes(selectedEvent.notes), classNumberEnd: Number(stripHtml(selectedEvent.notes || '').match(/ClassNumberEnd:\s*(\d+)/)?.[1]) })
 
             return (
               <div className="space-y-4">
@@ -3560,8 +3553,14 @@ function SchedulingPage() {
                   <Truck className="h-5 w-5 text-emerald-600" />
                   Create Truck Classes
                 </DialogTitle>
-                <DialogDescription>Schedule multiple truck training classes for a student.</DialogDescription>
+                <DialogDescription>Schedule truck training in 2-hour blocks. Class numbers are calculated automatically.</DialogDescription>
               </DialogHeader>
+
+              {truckDuplicateError && (
+                <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+                  {truckDuplicateError.map((message, index) => <p key={index}>{message}</p>)}
+                </div>
+              )}
 
               <div className="space-y-4">
                 {/* Student Info */}
@@ -3642,13 +3641,7 @@ function SchedulingPage() {
                             ) : (
                               <div className="flex items-center gap-1">
                                 <span className="text-xs font-bold text-emerald-700">#</span>
-                                <input
-                                  type="number"
-                                  min={1}
-                                  value={cls.classNumber ?? ''}
-                                  onChange={(e) => updateTruckClass(idx, { classNumber: parseInt(e.target.value) || null })}
-                                  className="w-10 h-6 text-xs font-bold text-center rounded bg-emerald-100 text-emerald-700 border-0 focus:ring-1 focus:ring-emerald-400 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                                />
+                                <span className="text-xs text-emerald-700">Auto-numbered in preview</span>
                               </div>
                             )}
                             <div className="flex items-center gap-2 ml-auto">
@@ -3733,10 +3726,10 @@ function SchedulingPage() {
                 <Button variant="outline" onClick={() => setShowTruckDialog(false)}>Cancel</Button>
                 <Button
                   onClick={prepareTruckPreview}
-                  disabled={!truckForm.studentName || !truckForm.studentPhone || !truckForm.subcalendarId || truckForm.classes.some(c => !c.date)}
+                  disabled={truckCreating || !truckForm.studentName || !truckForm.studentPhone || !truckForm.subcalendarId || truckForm.classes.some(c => !c.date)}
                   className="bg-emerald-600 hover:bg-emerald-700"
                 >
-                  Review Schedule
+                  {truckCreating ? 'Checking class history…' : 'Review Schedule'}
                   <ChevronRight className="h-4 w-4 ml-1" />
                 </Button>
               </DialogFooter>
@@ -3792,7 +3785,7 @@ function SchedulingPage() {
                                 {cls.isExam ? (
                                   <span className="text-xs font-bold px-1.5 py-0.5 rounded bg-red-100 text-red-700">EXAM</span>
                                 ) : (
-                                  <span className="text-xs font-bold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700">#{cls.classNumber ?? '?'}</span>
+                                  <span className="text-xs font-bold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700">#{truckNumberLabel(cls)}</span>
                                 )}
                               </td>
                               <td className="px-3 py-2 font-medium">{formatDateNice(cls.date)}</td>
@@ -3811,12 +3804,12 @@ function SchedulingPage() {
 
                 {/* Summary Stats */}
                 <div className="flex items-center gap-4 text-sm text-muted-foreground">
-                  <span>{truckForm.classes.filter(c => !c.isExam).length} classes</span>
+                  <span>{truckForm.classes.filter(c => !c.isExam).length} practical bookings</span>
                   {truckForm.classes.some(c => c.isExam) && (
                     <span className="text-red-600 font-medium">{truckForm.classes.filter(c => c.isExam).length} exam{truckForm.classes.filter(c => c.isExam).length !== 1 ? 's' : ''}</span>
                   )}
                   <span>•</span>
-                  <span>Reminders 6h before each class</span>
+                  <span>Reminders 24h before each booking</span>
                 </div>
 
                 {/* Duplicate Error */}
@@ -3824,7 +3817,7 @@ function SchedulingPage() {
                   <div className="bg-red-50 border border-red-200 rounded-lg p-3 space-y-1">
                     <div className="flex items-start gap-2 text-sm font-medium text-red-800">
                       <AlertCircle className="h-4 w-4 flex-shrink-0 mt-0.5" />
-                      <span>Duplicate classes found:</span>
+                      <span>Please check the schedule:</span>
                     </div>
                     {truckDuplicateError.map((msg, i) => (
                       <p key={i} className="text-sm text-red-700 pl-6">{msg}</p>
@@ -3902,7 +3895,7 @@ function SchedulingPage() {
                               {cls.isExam ? (
                                 <span className="text-xs font-bold px-1.5 py-0.5 rounded bg-red-100 text-red-700">EXAM</span>
                               ) : (
-                                <span className="text-xs font-bold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700">#{cls.classNumber ?? '?'}</span>
+                                <span className="text-xs font-bold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700">#{truckNumberLabel(cls)}</span>
                               )}
                             </td>
                             <td className="px-3 py-2 font-medium">{formatDateNice(cls.date)}</td>
@@ -3921,7 +3914,7 @@ function SchedulingPage() {
 
               {/* Summary */}
               <div className="flex items-center gap-4 text-sm text-muted-foreground">
-                <span>{truckScheduleData.classes.filter(c => !c.isExam).length} classes</span>
+                <span>{truckScheduleData.classes.filter(c => !c.isExam).length} practical bookings</span>
                 {truckScheduleData.classes.some(c => c.isExam) && (
                   <span className="text-red-600 font-medium">{truckScheduleData.classes.filter(c => c.isExam).length} exam{truckScheduleData.classes.filter(c => c.isExam).length !== 1 ? 's' : ''}</span>
                 )}

@@ -3,12 +3,13 @@ import { getNasarSubcalendarId } from '@/lib/teamup'
 import { sendPrivateMessage, getWhatsAppState } from '@/lib/whatsapp/client'
 import { prisma } from '@/lib/db'
 import { planTruckReminder, truckTrainingScheduleReminderLine } from '@/lib/truck-reminders'
+import { loadStudentCalendarHistory } from '@/lib/student-calendar-history'
+import { numberTruckBatch, truckClassRange } from '@/lib/truck-class-numbering'
 
 const BASE_URL = 'https://api.teamup.com'
 
 // Simple in-memory lock to prevent concurrent class creation for the same student
 const activeLocks = new Map<string, number>()
-const LOCK_TTL = 30000 // 30 seconds
 
 interface TruckClassInput {
   date: string       // "2026-02-20"
@@ -17,6 +18,7 @@ interface TruckClassInput {
   isExam: boolean
   examLocation: string | null // "Laval" | "Joliette" | "Saint-Jérôme"
   classNumber: number | null  // Per-row class number (null for exams)
+  classNumberEnd?: number | null
 }
 
 function formatTimeDisplay(time: string): string {
@@ -32,6 +34,7 @@ function formatDateDisplay(dateStr: string): string {
 }
 
 export async function POST(request: NextRequest) {
+  let acquiredLock: string | null = null
   try {
     const body = await request.json()
     const { studentName, studentPhone, transmission, classes } = body as {
@@ -52,15 +55,16 @@ export async function POST(request: NextRequest) {
     }
 
     // Prevent concurrent class creation for the same student (race condition guard)
-    const lockKey = studentPhone
+    const lockKey = studentPhone.replace(/\D/g, '').slice(-10)
     const existingLock = activeLocks.get(lockKey)
-    if (existingLock && Date.now() - existingLock < LOCK_TTL) {
+    if (existingLock) {
       return NextResponse.json(
         { error: 'Class creation already in progress for this student. Please wait.' },
         { status: 429 }
       )
     }
     activeLocks.set(lockKey, Date.now())
+    acquiredLock = lockKey
 
     const apiKey = process.env.TEAMUP_API_KEY || ''
     const calendarKey = process.env.TEAMUP_CALENDAR_KEY || ''
@@ -83,45 +87,18 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    // If this is a normal newly-added batch (1, 2, 3...), continue from the
-    // student's highest existing truck class instead of restarting at 1.
-    // Explicit custom numbering is left alone.
-    let normalizedClasses = classes
+    // Re-read complete history without caching; never trust client/manual numbers.
+    let normalizedClasses: TruckClassInput[]
     try {
-      const today = new Date()
-      const rangeStart = new Date(today)
-      rangeStart.setFullYear(rangeStart.getFullYear() - 2)
-      const rangeEnd = new Date(today)
-      rangeEnd.setFullYear(rangeEnd.getFullYear() + 2)
-      const iso = (date: Date) => date.toISOString().split('T')[0]
-      const studentEventsRes = await fetch(
-        `${BASE_URL}/${calendarKey}/events?startDate=${iso(rangeStart)}&endDate=${iso(rangeEnd)}&query=${encodeURIComponent(studentPhone)}`,
-        { headers: { 'Teamup-Token': apiKey } }
-      )
-      if (studentEventsRes.ok) {
-        const studentEventsData = await studentEventsRes.json()
-        const existingNumbers = (studentEventsData.events || [])
-          .map((event: { notes?: string }) => {
-            const notes = String(event.notes || '').replace(/<[^>]+>/g, '\n')
-            if (!/TruckClass:\s*yes/i.test(notes)) return 0
-            const match = notes.match(/ClassNumber:\s*(\d+)/i)
-            return match ? Number(match[1]) : 0
-          })
-          .filter((value: number) => Number.isFinite(value) && value > 0)
-        const highestExisting = existingNumbers.length > 0 ? Math.max(...existingNumbers) : 0
-        const regular = classes.filter(cls => !cls.isExam)
-        const usesDefaultSequence = regular.every((cls, index) => cls.classNumber === index + 1)
-        if (highestExisting > 0 && usesDefaultSequence) {
-          let offset = 0
-          normalizedClasses = classes.map(cls => cls.isExam
-            ? cls
-            : { ...cls, classNumber: highestExisting + (++offset) }
-          )
-        }
-      }
+      const history = await loadStudentCalendarHistory({ phone: studentPhone, studentName }, new Date(), {
+        fresh: true, endDate: classes.map(c => c.date).sort().at(-1),
+      })
+      normalizedClasses = numberTruckBatch(history, classes).sort((a, b) => `${a.date}T${a.startTime}`.localeCompare(`${b.date}T${b.startTime}`))
     } catch (error) {
-      console.error('Failed to determine next truck class number:', error)
+      return NextResponse.json({ error: error instanceof Error ? error.message : 'Unable to verify class numbering. Please retry.' }, { status: 503 })
     }
+
+    if (body.previewOnly === true) return NextResponse.json({ classes: normalizedClasses })
 
     // Fetch existing events on the selected teacher's calendar to check for duplicates
     const dates = normalizedClasses.map(c => c.date).sort()
@@ -137,9 +114,9 @@ export async function POST(request: NextRequest) {
       if (eventsRes.ok) {
         const eventsData = await eventsRes.json()
         existingEvents = eventsData.events || []
-      }
+      } else throw new Error('Calendar availability could not be checked')
     } catch {
-      // If we can't fetch, continue without duplicate check
+      return NextResponse.json({ error: 'Calendar availability could not be checked. No classes were created; please retry.' }, { status: 503 })
     }
 
     // Check for duplicates before creating.
@@ -180,7 +157,6 @@ export async function POST(request: NextRequest) {
     }
 
     if (duplicates.length > 0) {
-      activeLocks.delete(lockKey)
       return NextResponse.json(
         { error: 'Duplicate classes found', duplicates },
         { status: 409 }
@@ -200,7 +176,7 @@ export async function POST(request: NextRequest) {
       const transTag = transmission === 'auto' ? ' (Auto)' : ' (Manual)'
       const title = cls.isExam
         ? `Truck Exam${transTag} - ${studentName}${cls.examLocation ? ` - ${cls.examLocation}` : ''}`
-        : `Truck Class ${classNumber ?? '?'}${transTag} - ${studentName}`
+        : `Truck Class ${truckClassRange(classNumber, cls.classNumberEnd)}${transTag} - ${studentName}`
 
       const transmissionLabel = transmission === 'auto' ? 'Automatic' : 'Manual'
       const noteLines = ['TruckClass: yes', `Student: ${studentName}`, `Phone: ${studentPhone}`, `Transmission: ${transmissionLabel}`]
@@ -208,6 +184,7 @@ export async function POST(request: NextRequest) {
         noteLines.push(`Exam: ${cls.examLocation || 'TBD'}`)
       } else {
         noteLines.push(`ClassNumber: ${classNumber ?? '?'}`)
+        noteLines.push(`ClassNumberEnd: ${cls.classNumberEnd ?? classNumber ?? '?'}`)
       }
 
       try {
@@ -241,7 +218,7 @@ export async function POST(request: NextRequest) {
               date: cls.date,
               startTime: cls.startTime,
               endTime: cls.endTime,
-              classNumber,
+              classNumber: truckClassRange(classNumber, cls.classNumberEnd),
               examLocation: cls.examLocation,
             })
             if (plan.scheduledAt) {
@@ -265,9 +242,11 @@ export async function POST(request: NextRequest) {
         } else {
           const text = await res.text()
           errors.push(`Event ${title}: ${text}`)
+          break // Do not create later classes against an incomplete batch.
         }
       } catch (err) {
         errors.push(`Event ${title}: ${err instanceof Error ? err.message : 'Unknown error'}`)
+        break
       }
 
       // Small delay between Teamup API calls to avoid rate limiting
@@ -277,9 +256,9 @@ export async function POST(request: NextRequest) {
     // Build and send summary WhatsApp message
     try {
       const state = getWhatsAppState()
-      if (state.isConnected) {
-        const regularClasses = normalizedClasses.map((cls, idx) => ({ ...cls, _origIdx: idx })).filter(c => !c.isExam)
-        const exams = normalizedClasses.filter(c => c.isExam)
+      if (state.isConnected && eventsCreated > 0) {
+        const regularClasses = normalizedClasses.slice(0, eventsCreated).filter(c => !c.isExam)
+        const exams = normalizedClasses.slice(0, eventsCreated).filter(c => c.isExam)
 
         const cleanName = studentName.replace(/\s*#\d+$/, '').trim()
         let message = `Hi ${cleanName}! Here's your truck training schedule:\n\n`
@@ -290,7 +269,7 @@ export async function POST(request: NextRequest) {
             const dateStr = formatDateDisplay(cls.date)
             const startStr = formatTimeDisplay(cls.startTime)
             const endStr = formatTimeDisplay(cls.endTime)
-            message += `${cls.classNumber ?? '?'}. ${dateStr} — ${startStr} to ${endStr}\n`
+            message += `${truckClassRange(cls.classNumber, cls.classNumberEnd)}. ${dateStr} — ${startStr} to ${endStr}\n`
           }
         }
 
@@ -332,19 +311,19 @@ export async function POST(request: NextRequest) {
     // Notify the selected teacher about the new truck classes
     try {
       const state2 = getWhatsAppState()
-      if (state2.isConnected) {
+      if (state2.isConnected && eventsCreated > 0) {
         const teacherPhone = await prisma.teacherPhone.findUnique({
           where: { subcalendarId: teacherSubcalendarId },
         })
         if (teacherPhone?.phone) {
           let teacherMsg = `📅 New truck classes added for ${studentName}:\n\n`
-          for (const cls of normalizedClasses) {
+          for (const cls of normalizedClasses.slice(0, eventsCreated)) {
             const dateStr = formatDateDisplay(cls.date)
             const timeStr = `${formatTimeDisplay(cls.startTime)} - ${formatTimeDisplay(cls.endTime)}`
             if (cls.isExam) {
               teacherMsg += `🎯 Exam: ${dateStr} ${timeStr}${cls.examLocation ? ` (${cls.examLocation})` : ''}\n`
             } else {
-              teacherMsg += `${cls.classNumber ?? '?'}. ${dateStr} ${timeStr}\n`
+              teacherMsg += `${truckClassRange(cls.classNumber, cls.classNumberEnd)}. ${dateStr} ${timeStr}\n`
             }
           }
           await sendPrivateMessage(teacherPhone.phone, teacherMsg)
@@ -365,10 +344,9 @@ export async function POST(request: NextRequest) {
       errors.push(`Teacher notification: ${err instanceof Error ? err.message : 'Failed to send'}`)
     }
 
-    activeLocks.delete(lockKey)
-
     return NextResponse.json({
-      success: true,
+      success: eventsCreated === normalizedClasses.length,
+      ...(eventsCreated < normalizedClasses.length ? { error: `Created ${eventsCreated} of ${normalizedClasses.length} bookings. Refresh the schedule before retrying the remaining dates.` } : {}),
       eventsCreated,
       remindersScheduled,
       totalClasses: normalizedClasses.length,
@@ -376,13 +354,14 @@ export async function POST(request: NextRequest) {
       studentMessageSent,
       teacherMessageSent,
       errors: errors.length > 0 ? errors : undefined,
-    })
+    }, { status: eventsCreated === normalizedClasses.length ? 200 : 502 })
   } catch (error) {
-    // Lock auto-expires after TTL
     console.error('Failed to create truck classes:', error)
     return NextResponse.json(
       { error: 'Failed to create truck classes' },
       { status: 500 }
     )
+  } finally {
+    if (acquiredLock) activeLocks.delete(acquiredLock)
   }
 }

@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/db'
 import { sendPrivateMessage, sendMessageToGroup, getWhatsAppState } from '@/lib/whatsapp/client'
 import { createTheoryEvent } from '@/lib/teamup'
+import { refreshTruckReminder } from '@/lib/truck-reminder-numbering'
 
 // Process pending scheduled messages that are due
 // This endpoint should be called periodically (e.g., every minute via cron or setInterval)
@@ -67,6 +68,29 @@ export async function POST() {
     const results: Array<{ id: string; sent: number; failed: number }> = []
 
     for (const scheduled of pendingToProcess) {
+      if (scheduled.groupId === 'truck-classes') {
+        try {
+          const now = new Date()
+          const plan = await refreshTruckReminder(scheduled, now)
+          if (!plan) {
+            await prisma.scheduledMessage.update({ where: { id: scheduled.id }, data: { status: 'cancelled', error: 'Class cancelled or already started' } })
+            continue
+          }
+          scheduled.message = plan.message
+          const deferred = plan.scheduledAt && plan.scheduledAt.getTime() > now.getTime() + 1000
+          await prisma.scheduledMessage.update({ where: { id: scheduled.id }, data: {
+            message: plan.message, classDateISO: plan.classDateISO, classTime: plan.classTime,
+            ...(deferred ? { status: 'pending', scheduledAt: plan.scheduledAt! } : {}), error: null,
+          } })
+          if (deferred) continue
+        } catch (error) {
+          // Retry on the next cycle rather than sending an unverified/stale class number.
+          await prisma.scheduledMessage.update({ where: { id: scheduled.id }, data: {
+            status: 'pending', error: error instanceof Error ? error.message : 'Could not verify truck reminder',
+          } })
+          continue
+        }
+      }
       let sent = 0
       let failed = 0
       const errors: string[] = []
