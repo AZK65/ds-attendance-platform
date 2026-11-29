@@ -5,7 +5,8 @@ import Image from 'next/image'
 import { usePathname } from 'next/navigation'
 import { useTheme } from 'next-themes'
 import { motion, AnimatePresence } from 'motion/react'
-import { CalendarDays, Users, Award, Receipt, UserPlus, MessageCircle, Sun, Moon, BarChart3, Target, Monitor, Settings, GraduationCap, MoreHorizontal, ChevronDown, Search } from 'lucide-react'
+import { Home, Users, Award, Receipt, UserPlus, MessageCircle, Sun, Moon, BarChart3, Target, Monitor, Settings, GraduationCap, MoreHorizontal, ChevronDown, Search } from 'lucide-react'
+import { AssistantLauncher } from './assistant/assistant-panel'
 import { useQuery } from '@tanstack/react-query'
 import {
   DropdownMenu,
@@ -20,9 +21,8 @@ import { LeadAttentionBar } from './LeadAttentionBar'
 import { useEffect, useRef, useState } from 'react'
 
 // Tabs shown directly in the bar — the day-to-day ones.
-// The logo links to /, the staff homepage. Schedule stays its own tab.
 const PRIMARY_ITEMS = [
-  { href: '/scheduling', label: 'Schedule', icon: CalendarDays },
+  { href: '/scheduling', label: 'Schedule', icon: Home },
   { href: '/groups', label: 'Groups', icon: Users },
   { href: '/students', label: 'Students', icon: UserPlus },
   { href: '/certificate', label: 'Certificates', icon: Award },
@@ -233,6 +233,7 @@ export function Navbar() {
               </span>
               <kbd className="platform-search-shortcut">⌘ K</kbd>
             </button>
+            <AssistantLauncher />
             <ThemeToggle />
             <InboxAttentionBell />
             <NotificationBell />

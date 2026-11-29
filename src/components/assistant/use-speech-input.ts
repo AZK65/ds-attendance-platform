@@ -1,9 +1,10 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import type { AssistantLanguage } from '@/lib/assistant/types'
 
-type SpeechResult = { isFinal: boolean; 0: { transcript: string } }
-type SpeechEvent = { resultIndex: number; results: ArrayLike<SpeechResult> }
+type SpeechResult = { 0?: { transcript: string } }
+type SpeechEvent = { results: ArrayLike<SpeechResult> }
 type SpeechErrorEvent = { error: string }
 
 type SpeechRec = {
@@ -27,16 +28,12 @@ function recognitionCtor(): (new () => SpeechRec) | null {
   return host.SpeechRecognition || host.webkitSpeechRecognition || null
 }
 
-function subscribeToSpeechSupport() {
+function subscribe() {
   return () => {}
 }
 
-function speechSupportSnapshot(): boolean | null {
-  return Boolean(recognitionCtor())
-}
-
 export function useSpeechInput(onTranscript: (transcript: string) => void) {
-  const supported = useSyncExternalStore(subscribeToSpeechSupport, speechSupportSnapshot, (): boolean | null => null)
+  const supported = useSyncExternalStore(subscribe, () => Boolean(recognitionCtor()), () => null as boolean | null)
   const [listening, setListening] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const recognition = useRef<SpeechRec | null>(null)
@@ -46,9 +43,7 @@ export function useSpeechInput(onTranscript: (transcript: string) => void) {
     onTranscriptRef.current = onTranscript
   }, [onTranscript])
 
-  useEffect(() => {
-    return () => recognition.current?.abort()
-  }, [])
+  useEffect(() => () => recognition.current?.abort(), [])
 
   const stop = useCallback(() => {
     recognition.current?.stop()
@@ -58,14 +53,14 @@ export function useSpeechInput(onTranscript: (transcript: string) => void) {
   const start = useCallback(() => {
     const Ctor = recognitionCtor()
     if (!Ctor) {
-      setError('This browser can’t use the microphone. You can still type your message.')
+      setError('This browser cannot use the microphone. You can still type.')
       return
     }
     recognition.current?.abort()
     const next = new Ctor()
     next.continuous = true
     next.interimResults = true
-    next.lang = navigator.language || 'en-CA'
+    next.lang = 'ur-PK'
     next.onresult = (event) => {
       let spoken = ''
       for (let index = 0; index < event.results.length; index += 1) {
@@ -76,11 +71,13 @@ export function useSpeechInput(onTranscript: (transcript: string) => void) {
     next.onerror = (event) => {
       if (event.error === 'aborted' || event.error === 'no-speech') return
       setListening(false)
-      setError(
-        event.error === 'not-allowed' || event.error === 'service-not-allowed'
-          ? 'Microphone access was blocked. Allow the mic for this site in the browser, or type your message.'
-          : 'The microphone stopped. You can still type your message.',
-      )
+      if (event.error === 'language-not-supported') {
+        setError('This browser cannot hear Urdu. You can still type in Urdu.')
+        return
+      }
+      setError(event.error === 'not-allowed' || event.error === 'service-not-allowed'
+        ? 'The microphone is blocked. You can still type.'
+        : 'The microphone stopped. You can still type.')
     }
     next.onend = () => setListening(false)
     recognition.current = next
@@ -90,9 +87,65 @@ export function useSpeechInput(onTranscript: (transcript: string) => void) {
       setListening(true)
     } catch {
       setListening(false)
-      setError('The microphone could not start. You can still type your message.')
+      setError('The microphone could not start. You can still type.')
     }
   }, [])
 
   return { supported, listening, error, start, stop }
+}
+
+function urduVoice(voices: SpeechSynthesisVoice[]) {
+  return voices.find(voice => voice.lang.toLowerCase().replace('_', '-').startsWith('ur') || /urdu/i.test(voice.name)) || null
+}
+
+export function useSpokenReply() {
+  const [speaking, setSpeaking] = useState(false)
+  const [voiceNote, setVoiceNote] = useState<string | null>(null)
+  const [spokenText, setSpokenText] = useState('')
+
+  const speak = useCallback(async (text: string, language: AssistantLanguage) => {
+    if (typeof window === 'undefined' || !window.speechSynthesis) {
+      setVoiceNote(language === 'ur'
+        ? 'اس براؤزر میں اردو کی آواز نہیں ہے۔ جواب نیچے لکھا ہوا ہے۔'
+        : 'This browser cannot speak. The reply is written below.')
+      return
+    }
+    const synth = window.speechSynthesis
+    let voices = synth.getVoices()
+    if (voices.length === 0) {
+      voices = await new Promise(resolve => {
+        const finish = () => {
+          synth.removeEventListener('voiceschanged', finish)
+          resolve(synth.getVoices())
+        }
+        synth.addEventListener('voiceschanged', finish)
+        window.setTimeout(finish, 500)
+      })
+    }
+    const voice = language === 'ur' ? urduVoice(voices) : null
+    if (language === 'ur' && !voice) {
+      setSpeaking(false)
+      setSpokenText('')
+      setVoiceNote('اس براؤزر میں اردو کی آواز نہیں ہے۔ جواب نیچے لکھا ہوا ہے۔')
+      return
+    }
+    const utterance = new SpeechSynthesisUtterance(text)
+    utterance.lang = language === 'ur' ? 'ur-PK' : 'en-CA'
+    utterance.rate = 0.92
+    if (voice) utterance.voice = voice
+    utterance.onend = () => setSpeaking(false)
+    utterance.onerror = () => {
+      setSpeaking(false)
+      setVoiceNote(language === 'ur'
+        ? 'اس براؤزر میں اردو کی آواز نہیں ہے۔ جواب نیچے لکھا ہوا ہے۔'
+        : 'This browser cannot speak. The reply is written below.')
+    }
+    synth.cancel()
+    setVoiceNote(null)
+    setSpokenText(text)
+    setSpeaking(true)
+    synth.speak(utterance)
+  }, [])
+
+  return { speak, speaking, voiceNote, spokenText }
 }

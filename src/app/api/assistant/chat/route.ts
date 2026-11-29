@@ -1,89 +1,132 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { staffOr401 } from '@/lib/assistant/auth'
-import { completeAssistantReply } from '@/lib/assistant/complete'
-import { listAssistantGroups, lookupStudents } from '@/lib/assistant/lookup'
-import { planStaffMessage, scriptedReplyForResults } from '@/lib/assistant/plan'
-import type { AssistantChatResponse } from '@/lib/assistant/types'
+import { describeClasses, describeGroupList, describeInvoices, describeLeads, listGroups, performAction } from '@/lib/assistant/act'
+import { afterSearch, beginTurn, choose, detectLanguage } from '@/lib/assistant/conversation'
+import { lookupStudents } from '@/lib/assistant/lookup'
+import { phraseReply } from '@/lib/assistant/phrase'
+import { emptySession, type AssistantSession, type AssistantTurn, type StudentCard } from '@/lib/assistant/types'
 
 export const dynamic = 'force-dynamic'
 
-type Incoming = { role: 'user' | 'assistant'; content: string }
-
-function parseHistory(body: unknown): Incoming[] | null {
-  if (!body || typeof body !== 'object') return null
-  const messages = (body as { messages?: unknown }).messages
-  if (!Array.isArray(messages) || messages.length === 0 || messages.length > 16) return null
-  const history: Incoming[] = []
-  for (const message of messages) {
-    if (!message || typeof message !== 'object') return null
-    const role = (message as { role?: unknown }).role
-    const content = (message as { content?: unknown }).content
-    if ((role !== 'user' && role !== 'assistant') || typeof content !== 'string') return null
-    const trimmed = content.trim()
-    if (!trimmed || trimmed.length > 2000) return null
-    history.push({ role, content: trimmed })
+function asSession(value: unknown): AssistantSession {
+  if (!value || typeof value !== 'object') return emptySession()
+  const session = value as AssistantSession
+  return {
+    ...emptySession(),
+    ...session,
+    candidates: Array.isArray(session.candidates) ? session.candidates : [],
   }
-  if (history[history.length - 1]?.role !== 'user') return null
-  return history
 }
 
-// Read-only. Adding someone to a group or sending a message happens in the
-// homepage only after the staff member confirms, through the existing group
-// and inbox routes. This route never calls those actions.
+function cardsFromLookup(students: Awaited<ReturnType<typeof lookupStudents>>): StudentCard[] {
+  return students.map(student => ({
+    id: student.id,
+    name: student.name,
+    phone: student.phone,
+    detail: student.detail,
+    source: student.source,
+    image: student.image,
+    href: student.href,
+  }))
+}
+
+function spokenYes(text: string): boolean {
+  return /^(yes|yeah|yep|ok|okay|confirm|do it|go ahead|ہاں|جی|جی ہاں|بنا دو|بھیج دو|کر دو)$/i.test(text.trim())
+}
+
+async function finish(turn: AssistantTurn): Promise<AssistantTurn> {
+  let next = turn
+  if (next.session.student && !next.confirmation && next.session.waiting == null) {
+    if (next.session.task === 'invoices') {
+      next = { ...next, text: await describeInvoices(next.session.student, next.language) }
+    } else if (next.session.task === 'classes') {
+      next = { ...next, text: await describeClasses(next.session.student, next.language) }
+    }
+  }
+  if (!next.text && next.session.task === 'leads') {
+    next = { ...next, text: await describeLeads(next.language) }
+  }
+  if (!next.text && next.session.task === 'groups') {
+    next = { ...next, text: await describeGroupList(next.language) }
+  }
+  return { ...next, text: await phraseReply(next.text, next.language) }
+}
+
 export async function POST(request: NextRequest) {
   const denied = await staffOr401(request)
   if (denied) return denied
 
-  let history: Incoming[] | null
+  let body: {
+    text?: unknown
+    choiceId?: unknown
+    confirmed?: unknown
+    speechLanguage?: unknown
+    session?: unknown
+  }
   try {
-    history = parseHistory(await request.json())
+    body = await request.json()
   } catch {
-    history = null
-  }
-  if (!history) {
-    return NextResponse.json({ error: 'Send a short message to the assistant.' }, { status: 400 })
+    return NextResponse.json({ error: 'Say that again?' }, { status: 400 })
   }
 
-  const latest = history[history.length - 1].content
-  const plan = planStaffMessage(latest)
-  const proposal = plan.proposal
+  const text = typeof body.text === 'string' ? body.text.trim().slice(0, 2000) : ''
+  const choiceId = typeof body.choiceId === 'string' ? body.choiceId : ''
+  const speechLanguage = typeof body.speechLanguage === 'string' ? body.speechLanguage : null
+  const session = asSession(body.session)
+  const confirmed = body.confirmed === true
+  if (!text && !choiceId && !confirmed) {
+    return NextResponse.json({ error: 'Say that again?' }, { status: 400 })
+  }
 
   try {
-    const needsStudents = proposal?.type === 'lookup'
-      || proposal?.type === 'add-to-group'
-      || proposal?.type === 'draft'
-    const needsGroups = proposal?.type === 'add-to-group' || proposal?.type === 'draft'
-    const studentQuery = proposal?.type === 'lookup'
-      ? proposal.query
-      : proposal?.type === 'add-to-group'
-        ? proposal.studentQuery
-        : proposal?.type === 'draft'
-          ? proposal.audienceQuery
-          : ''
-
-    const [students, groups] = await Promise.all([
-      needsStudents && studentQuery.length >= 2 ? lookupStudents(studentQuery) : Promise.resolve([]),
-      needsGroups ? listAssistantGroups() : Promise.resolve([]),
-    ])
-
-    const fallback = scriptedReplyForResults(plan, proposal?.type === 'lookup' ? students.length : 0)
-    const completed = await completeAssistantReply({
-      history,
-      fallback,
-      proposal,
-      resultCount: students.length,
-    })
-
-    const payload: AssistantChatResponse = {
-      reply: completed.text,
-      source: completed.source,
-      proposal,
-      students,
-      groups,
+    const groups = await listGroups()
+    const language = detectLanguage(text, speechLanguage)
+    if (confirmed || (session.waiting === 'confirm' && spokenYes(text))) {
+      if (!session.pending) {
+        return NextResponse.json({ error: 'There is nothing to confirm.' }, { status: 400 })
+      }
+      const textResult = await phraseReply(await performAction(session.pending, language), language)
+      const done: AssistantTurn = {
+        text: textResult,
+        language,
+        students: session.student ? [session.student] : [],
+        choices: [],
+        confirmation: null,
+        session: { ...session, waiting: null, pending: null },
+        searchQuery: null,
+      }
+      return NextResponse.json({ ...done, model: process.env.OPENROUTER_API_KEY?.trim() ? 'grok' : 'tools' })
     }
-    return NextResponse.json(payload)
+
+    let draft: AssistantTurn
+    if (choiceId) {
+      draft = choose({
+        text: '',
+        language,
+        students: session.candidates,
+        choices: [],
+        confirmation: null,
+        session,
+        searchQuery: null,
+      }, choiceId, groups)
+    } else {
+      draft = beginTurn(text, session, speechLanguage)
+    }
+
+    if (draft.searchQuery) {
+      const found = cardsFromLookup(await lookupStudents(draft.searchQuery))
+      draft = afterSearch(draft, found, groups)
+    } else if (!draft.text && draft.session.waiting === 'which_group' && draft.session.student) {
+      draft = afterSearch(draft, [draft.session.student], groups)
+    }
+
+    const spoken = await finish(draft)
+    return NextResponse.json({
+      ...spoken,
+      model: process.env.OPENROUTER_API_KEY?.trim() ? 'grok' : 'tools',
+    })
   } catch (error) {
-    console.error('[assistant] chat failed:', error instanceof Error ? error.message : 'unknown')
-    return NextResponse.json({ error: 'The assistant could not answer that.' }, { status: 500 })
+    console.error('[assistant] turn failed:', error instanceof Error ? error.message : 'unknown')
+    return NextResponse.json({ error: 'Something went wrong. Please try again.' }, { status: 500 })
   }
 }

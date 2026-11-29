@@ -60,8 +60,8 @@ services:
       # with any OpenRouter-compatible model id.
       - BOT_ENABLED=${BOT_ENABLED:-true}
       - BOT_MODEL=${BOT_MODEL:-}
-      # Staff homepage assistant. Uses OPENROUTER_API_KEY. Optional model id;
-      # when empty, the app defaults to anthropic/claude-haiku-4.5.
+      # Staff assistant. Uses OPENROUTER_API_KEY. Optional model id;
+      # when empty, the app defaults to x-ai/grok-4.7.
       - ASSISTANT_MODEL=${ASSISTANT_MODEL:-}
       # Optional override for the school hours shown in the bot's knowledge
       # base. Format is free-form markdown — the bot quotes it verbatim.

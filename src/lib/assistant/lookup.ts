@@ -8,6 +8,13 @@ function clip(value: string | null | undefined): string | null {
   return trimmed ? trimmed : null
 }
 
+function profilePhoto(value: string | null | undefined): string | null {
+  if (!value?.startsWith('data:image/')) return null
+  if (/signature/i.test(value.slice(0, 80))) return null
+  if (value.length > 160_000) return null
+  return value
+}
+
 export async function listAssistantGroups(): Promise<GroupHit[]> {
   const groups = await prisma.group.findMany({
     where: { archivedAt: null },
@@ -86,6 +93,7 @@ export async function lookupStudents(query: string): Promise<StudentHit[]> {
     email: clip(student.email),
     detail: 'Saved in the app',
     href: null,
+    image: profilePhoto(student.avatarImage),
     source: 'local',
   }))
 

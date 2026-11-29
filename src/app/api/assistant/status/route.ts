@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { staffOr401 } from '@/lib/assistant/auth'
-import { assistantModel, openRouterKeyConfigured } from '@/lib/assistant/complete'
+import { assistantModel } from '@/lib/assistant/phrase'
 
 export const dynamic = 'force-dynamic'
 
@@ -9,7 +9,7 @@ export async function GET(request: NextRequest) {
   if (denied) return denied
 
   return NextResponse.json({
-    modelConfigured: openRouterKeyConfigured(),
+    modelConfigured: Boolean(process.env.OPENROUTER_API_KEY?.trim()),
     model: assistantModel(),
   })
 }
