@@ -1,0 +1,6 @@
+/* Staff homepage assistant. Imported from src/app/globals.css so the
+   utilities build, after collisions with the school theme are removed.
+   styles/globals.css is intentionally not imported. */
+@import "./assistant-theme.css";
+@import "./typography.css";
+@import "./assistant-motion.css";

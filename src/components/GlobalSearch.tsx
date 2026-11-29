@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { useQuery } from '@tanstack/react-query'
 import {
-  ArrowUpRight, CalendarDays, FileText, GraduationCap, LayoutDashboard, AlertCircle,
+  ArrowUpRight, CalendarDays, FileText, GraduationCap, Home, LayoutDashboard, AlertCircle,
   Receipt, Search, Settings, Target, UserRound, Users, X,
 } from 'lucide-react'
 import {
@@ -23,6 +23,7 @@ type GlobalSearchResult = {
 }
 
 const QUICK_LINKS = [
+  { title: 'Home', subtitle: 'Assistant, lookups, and message drafts', href: '/', icon: Home },
   { title: 'Schedule', subtitle: 'Classes, teachers and sign-in mode', href: '/scheduling', icon: CalendarDays },
   { title: 'Students', subtitle: 'Profiles, registrations and progress', href: '/students', icon: UserRound },
   { title: 'Groups', subtitle: 'Class 5 and Class 1 cohorts', href: '/groups', icon: Users },

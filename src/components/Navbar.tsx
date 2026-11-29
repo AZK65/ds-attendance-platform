@@ -5,7 +5,7 @@ import Image from 'next/image'
 import { usePathname } from 'next/navigation'
 import { useTheme } from 'next-themes'
 import { motion, AnimatePresence } from 'motion/react'
-import { Home, Users, Award, Receipt, UserPlus, MessageCircle, Sun, Moon, BarChart3, Target, Monitor, Settings, GraduationCap, MoreHorizontal, ChevronDown, Search } from 'lucide-react'
+import { CalendarDays, Users, Award, Receipt, UserPlus, MessageCircle, Sun, Moon, BarChart3, Target, Monitor, Settings, GraduationCap, MoreHorizontal, ChevronDown, Search } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
 import {
   DropdownMenu,
@@ -20,8 +20,9 @@ import { LeadAttentionBar } from './LeadAttentionBar'
 import { useEffect, useRef, useState } from 'react'
 
 // Tabs shown directly in the bar — the day-to-day ones.
+// The logo links to /, the staff homepage. Schedule stays its own tab.
 const PRIMARY_ITEMS = [
-  { href: '/scheduling', label: 'Schedule', icon: Home },
+  { href: '/scheduling', label: 'Schedule', icon: CalendarDays },
   { href: '/groups', label: 'Groups', icon: Users },
   { href: '/students', label: 'Students', icon: UserPlus },
   { href: '/certificate', label: 'Certificates', icon: Award },
@@ -30,7 +31,6 @@ const PRIMARY_ITEMS = [
 ]
 
 // Tabs tucked under the "More" dropdown to keep the bar uncrowded.
-// (Home already opens /scheduling, so there's no separate Scheduling tab.)
 const MORE_ITEMS = [
   { href: '/leads', label: 'Leads', icon: Target },
   { href: '/kiosks', label: 'Kiosks', icon: Monitor },

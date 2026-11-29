@@ -1,6 +1,10 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "./platform.css";
+/* Board UI for the staff homepage assistant only. The imported file is a
+   sanitized theme: it does not restyle html/body or replace the app font,
+   shadows, palette, or chart colors. */
+@import "../components/boardui/styles/assistant.css";
 
 /* Google suggestions are portaled outside the modal's DOM subtree. */
 .pac-container {
