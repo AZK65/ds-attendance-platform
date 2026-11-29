@@ -30,6 +30,8 @@ const WA_SYNC_COOLDOWN_MS = 30_000
 //   - No user-triggered path (SignInMode, Resync, page-open bursts) can
 //     stack multiple WA participant enumerations — the cooldown gates the
 //     background sync too.
+//   - ?dbOnly=true (the group page's few-second poll) never calls WhatsApp.
+//     ?refresh=true is still the full resync and still waits out the cooldown.
 //   - Manual isAdmin toggles ("Make admin" button on the members table)
 //     always survive: syncGroupMembers no longer writes isAdmin on update,
 //     and this endpoint never returns WA's isAdmin verbatim.
@@ -41,6 +43,7 @@ export async function GET(
   const { groupId } = await params
   const decodedGroupId = decodeURIComponent(groupId)
   const forceRefresh = request.nextUrl.searchParams.get('refresh') === 'true'
+  const dbOnly = request.nextUrl.searchParams.get('dbOnly') === 'true'
   const state = getWhatsAppState()
 
   const group = await prisma.group.findUnique({ where: { id: decodedGroupId } })
@@ -72,8 +75,15 @@ export async function GET(
   })
 
   // Case: unknown group AND we can't fetch from WA — 404.
-  if (!group && (!state.isConnected)) {
+  if (!group && (!state.isConnected || dbOnly)) {
     return NextResponse.json({ error: 'Group not found' }, { status: 404 })
+  }
+
+  // Polls re-read the roster that group_join already wrote. They must not
+  // start the 15-minute background sync or a full participant enumeration.
+  if (dbOnly && group) {
+    const pendingInvites = await getPendingInvites(decodedGroupId).catch(() => [])
+    return NextResponse.json({ ...buildResponse('db'), pendingInvites })
   }
 
   // Case: brand-new group we haven't seen before, but WA is up. Sync

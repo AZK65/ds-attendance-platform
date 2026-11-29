@@ -80,6 +80,10 @@ async function pendingInvitesWithGroups(courseOnly: boolean) {
 
 export async function GET(request: NextRequest) {
   const courseOnly = request.nextUrl.searchParams.get('courseOnly') === 'true'
+  // The students page polls with dbOnly=true every few seconds. That read
+  // stays on the database. Omitting the flag still starts one background
+  // roster sync for callers that ask for a fresh WhatsApp pass.
+  const dbOnly = request.nextUrl.searchParams.get('dbOnly') === 'true'
   const state = getWhatsAppState()
   const truckPhones = await getTruckPhones()
 
@@ -114,8 +118,9 @@ export async function GET(request: NextRequest) {
           lastMessageDate: m.group.lastMessageDate?.toISOString() ?? null,
         }))
 
-      // Background sync from WhatsApp (non-blocking — doesn't delay response)
-      if (state.isConnected) {
+      // Background sync from WhatsApp (non-blocking — doesn't delay response).
+      // A dbOnly poll must not start one of these on every tick.
+      if (state.isConnected && !dbOnly) {
         syncFromWhatsApp(courseOnly).catch(() => {})
       }
 
@@ -128,6 +133,15 @@ export async function GET(request: NextRequest) {
     }
   } catch (error) {
     console.error('Cache read error:', error)
+  }
+
+  if (dbOnly) {
+    return NextResponse.json({
+      participants: [],
+      pendingInvites: withTruck(await pendingInvitesWithGroups(courseOnly), truckPhones),
+      isConnected: state.isConnected,
+      fromCache: true,
+    })
   }
 
   // No cached data — must fetch live from WhatsApp

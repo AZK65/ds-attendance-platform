@@ -259,19 +259,38 @@ export default function GroupDetailPage() {
     refetchInterval: 5000
   })
 
+  const [isResyncing, setIsResyncing] = useState(false)
+
+  // Database poll. group_join already wrote the new member; this read must
+  // not use ?refresh=true or it enumerates the whole WhatsApp group.
   const {
     data: groupData,
     isLoading,
-    isFetching,
     refetch
   } = useQuery({
     queryKey: ['group', groupId],
     queryFn: async () => {
-      const res = await fetch(`/api/groups/${encodeURIComponent(groupId)}?refresh=true`)
+      const res = await fetch(`/api/groups/${encodeURIComponent(groupId)}?dbOnly=true`)
       return res.json()
     },
-    staleTime: 0
+    staleTime: 0,
+    refetchInterval: isResyncing ? false : 5_000,
   })
+
+  const resyncGroupFromWhatsApp = async () => {
+    setIsResyncing(true)
+    await queryClient.cancelQueries({ queryKey: ['group', groupId] })
+    try {
+      const res = await fetch(`/api/groups/${encodeURIComponent(groupId)}?refresh=true`)
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data.error || 'Could not refresh this group from WhatsApp')
+      await refetch()
+    } catch (error) {
+      alert(error instanceof Error ? error.message : 'Could not refresh this group from WhatsApp')
+    } finally {
+      setIsResyncing(false)
+    }
+  }
 
   const removeMemberMutation = useMutation({
     mutationFn: async (contactId: string) => {
@@ -974,13 +993,13 @@ export default function GroupDetailPage() {
                   <Button
                     variant="ghost"
                     size="icon"
-                    onClick={() => refetch()}
-                    disabled={isFetching}
+                    onClick={() => void resyncGroupFromWhatsApp()}
+                    disabled={isResyncing}
                     aria-label="Refresh group"
-                    title="Refresh group"
+                    title="Refresh group from WhatsApp"
                     className="transition-all duration-700 ease-[cubic-bezier(0.32,0.72,0,1)] active:scale-[0.98]"
                   >
-                    <RefreshCw className={`h-4 w-4 ${isFetching ? 'animate-spin' : ''}`} />
+                    <RefreshCw className={`h-4 w-4 ${isResyncing ? 'animate-spin' : ''}`} />
                   </Button>
 
                   <DropdownMenu>

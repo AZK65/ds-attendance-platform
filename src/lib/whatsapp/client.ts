@@ -6,6 +6,11 @@ import { isValidWhatsAppQr } from './qr-payload'
 import { prisma } from '@/lib/db'
 import { handleInboundMessage, pauseForAdminReply, logAdminMessage, logBotSendSuccess, logBotSendFailure } from '@/lib/bot/handle-message'
 import { capturePaperExamMedia, findActivePaperExamGroupForSender, hasActivePaperExamSession } from '@/lib/paper-exam'
+import {
+  ingestGroupMembershipNotice,
+  noticeEventId,
+  type GroupMembershipNotice,
+} from '@/lib/whatsapp/group-join-sync'
 
 // Set of (JID + '|' + text) pairs the bot just sent. Populated by
 // sendBotReply immediately before sendMessage runs, drained by the
@@ -54,7 +59,7 @@ function unmarkBotOutbound(jid: string, text: string): void {
 const seenWaEvents = globalForBotEvents.whatsappSeenEventIds ?? new Map<string, number>()
 globalForBotEvents.whatsappSeenEventIds = seenWaEvents
 const WA_EVENT_DEDUPE_TTL_MS = 5 * 60_000
-function isDuplicateWaEvent(scope: 'inbound' | 'outbound', id?: string): boolean {
+function isDuplicateWaEvent(scope: 'inbound' | 'outbound' | 'group', id?: string): boolean {
   if (!id) return false
   const key = `${scope}:${id}`
   const now = Date.now()
@@ -634,6 +639,63 @@ async function fullReconnect(): Promise<void> {
   }
 }
 
+const MEMBERSHIP_LOOKUP_TIMEOUT_MS = 4_000
+
+type WaMembershipClient = {
+  getContactLidAndPhone?: (ids: string[]) => Promise<Array<{ lid?: string; pn?: string }>>
+  getContactById?: (id: string) => Promise<{ number?: string; name?: string; pushname?: string }>
+}
+
+async function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('lookup timed out')), ms)
+      }),
+    ])
+  } finally {
+    if (timer) clearTimeout(timer)
+  }
+}
+
+// Resolve a single joiner. A phone JID needs no WhatsApp call. A LID gets one
+// mapping, then at most one contact lookup — never a group participant list.
+async function syncMembershipNotice(
+  client: unknown,
+  kind: 'join' | 'leave',
+  notification: GroupMembershipNotice,
+): Promise<void> {
+  const eventId = noticeEventId(notification)
+  if (eventId && isDuplicateWaEvent('group', `${kind}:${eventId}`)) {
+    console.log(`[group_${kind}] Ignored duplicate ${eventId}`)
+    return
+  }
+  const wa = client as WaMembershipClient
+  const outcome = await ingestGroupMembershipNotice(kind, notification, {
+    mapLidToPhone: async (lid) => {
+      if (!wa.getContactLidAndPhone) return null
+      const mappings = await withTimeout(wa.getContactLidAndPhone([lid]), MEMBERSHIP_LOOKUP_TIMEOUT_MS)
+      return mappings?.[0]?.pn || null
+    },
+    lookupContact: async (jid) => {
+      if (!wa.getContactById) return null
+      const contact = await withTimeout(wa.getContactById(jid), MEMBERSHIP_LOOKUP_TIMEOUT_MS)
+      return {
+        number: contact?.number || null,
+        name: contact?.name || null,
+        pushname: contact?.pushname || null,
+      }
+    },
+  })
+  if (kind === 'join') {
+    console.log(`[group_join] Saved ${outcome.joiners.length} joiner(s) for ${notification.chatId} without refetching the group`)
+  } else if (outcome.removed > 0) {
+    console.log(`[group_leave] Removed ${outcome.removed} member row(s) for ${notification.chatId}`)
+  }
+}
+
 export async function connectWhatsApp(): Promise<void> {
   if (state.isConnecting || state.isConnected) {
     return
@@ -904,14 +966,22 @@ export async function connectWhatsApp(): Promise<void> {
       syncWithRetry().catch(err => console.error('[syncWithRetry] All attempts failed:', err))
     })
 
-    // Listen for group participant changes to clear cache
-    client.on('group_join', (notification: { chatId: string }) => {
+    // One person joined or left. Write that row only — do not call
+    // getGroupParticipants, which re-fetches the whole roster.
+    client.on('group_join', (notification: GroupMembershipNotice) => {
+      if (!isCurrentClient()) return
       console.log(`[group_join] Someone joined group ${notification.chatId}`)
-      // Clear any cached data for this group
+      void syncMembershipNotice(client, 'join', notification).catch((error) => {
+        console.error('[group_join] incremental sync failed:', error)
+      })
     })
 
-    client.on('group_leave', (notification: { chatId: string }) => {
+    client.on('group_leave', (notification: GroupMembershipNotice) => {
+      if (!isCurrentClient()) return
       console.log(`[group_leave] Someone left group ${notification.chatId}`)
+      void syncMembershipNotice(client, 'leave', notification).catch((error) => {
+        console.error('[group_leave] incremental sync failed:', error)
+      })
     })
 
     client.on('group_update', (notification: { chatId: string }) => {
