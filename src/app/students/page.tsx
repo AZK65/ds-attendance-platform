@@ -512,7 +512,7 @@ function StudentsPage() {
   }, [lastDismissed])
 
   // Fetch active students from tracked car and truck WhatsApp groups.
-  const { data: participantsData, isLoading: isLoadingParticipants, refetch: refetchParticipants } = useQuery<{
+  const { data: participantsData, isLoading: isLoadingParticipants } = useQuery<{
     participants: ParticipantWithGroup[]
     pendingInvites?: Array<{
       phone: string
@@ -528,27 +528,16 @@ function StudentsPage() {
   }>({
     queryKey: ['groups', 'participants', 'courseOnly'],
     queryFn: async () => {
-      const res = await fetch('/api/groups/participants?courseOnly=true')
+      // dbOnly keeps this poll off syncFromWhatsApp. A join is already in
+      // the database by the time the next tick runs.
+      const res = await fetch('/api/groups/participants?courseOnly=true&dbOnly=true')
       if (!res.ok) throw new Error('Failed to fetch')
       return res.json()
     },
-    staleTime: 5 * 60 * 1000,
+    staleTime: 0,
     gcTime: 2 * 60 * 60 * 1000,       // 2 hours
-    refetchInterval: 5 * 60 * 1000,
+    refetchInterval: 5_000,
   })
-
-  // The first DB-first response starts a WhatsApp roster sync in the
-  // background. Fetch once more shortly afterwards so manual additions show
-  // during this visit instead of leaving the old result cached for an hour.
-  const rosterFollowUpDone = useRef(false)
-  useEffect(() => {
-    if (rosterFollowUpDone.current || !participantsData?.fromCache || !participantsData.isConnected) return
-    rosterFollowUpDone.current = true
-    const timer = window.setTimeout(() => {
-      void refetchParticipants()
-    }, 15_000)
-    return () => window.clearTimeout(timer)
-  }, [participantsData?.fromCache, participantsData?.isConnected, refetchParticipants])
 
   // Deduplicate participants by phone (keep the one with highest module
   // number). Also inject confirmed registrations whose phone isn't yet
