@@ -4,9 +4,11 @@ import { AnimatePresence, motion } from 'motion/react'
 import { ArrowUpRight, Ban, FileText, ImageIcon, Volume2, VolumeX } from 'lucide-react'
 import { ThinkingLoader } from '@/components/affectui/thinking-loader'
 import { ToolCallCard, ToolCallGroup } from '@/components/affectui/tool-call-card'
+import { ActionCard } from './action-card'
 import { AgentDashboard } from './agent-dashboard'
 import { AnswerMarkdown } from './answer-markdown'
 import { ConfirmCard } from './confirm-card'
+import { TaskStepsCard } from './task-steps-card'
 import { ToolIcon } from './tool-icon'
 import { toTranscript, type ToolStep } from '@/lib/agent/transcript'
 import { RTL_LANGUAGES, type AgentLanguage, type AgentRunState, type AgentStep } from '@/lib/agent/types'
@@ -230,8 +232,10 @@ function TranscriptStep({
           ) : step.status === 'rejected' ? (
             <p className="inline-flex items-center gap-2 rounded-full border border-border px-3 py-1.5 text-[12.5px] text-muted-foreground">
               <Ban className="h-3.5 w-3.5" />
-              You said no to {step.name.replace(/_/g, ' ')} — nothing was changed.
+              You said no{step.confirm?.title ? ` to “${step.confirm.title}”` : ''} — nothing was changed.
             </p>
+          ) : step.confirm ? (
+            <ActionCard step={step} />
           ) : (
             toolCard(step)
           )}
@@ -239,6 +243,8 @@ function TranscriptStep({
       ) : null}
 
       {step.kind === 'dashboard' ? <AgentDashboard spec={step.spec} /> : null}
+
+      {step.kind === 'plan' ? <TaskStepsCard plan={step.plan} live={busy} /> : null}
 
       {step.kind === 'answer' ? (
         <AnswerTurn

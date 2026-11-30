@@ -17,6 +17,7 @@ import type {
   DashboardSpec,
   LlmMessage,
   OpenRouterToolCall,
+  TaskPlan,
 } from './types'
 
 // Guide → read → read → act chains through the platform gateway take more
@@ -55,6 +56,8 @@ export type AgentTool = {
   run: (args: Record<string, unknown>, ctx: ToolRunContext) => Promise<unknown>
   /** render_dashboard: the arguments ARE the spec the UI draws. */
   isDashboard?: boolean
+  /** show_steps: what run() returns IS the checklist the UI draws. */
+  isPlan?: boolean
   /**
    * Housekeeping the staff member has no use for watching (the agent looking
    * something up in its own map). Still recorded on the transcript, just not
@@ -67,6 +70,7 @@ export type RunCallbacks = {
   onStep: (step: AgentStep) => void
   onStepUpdate: (id: string, patch: Partial<Extract<AgentStep, { kind: 'tool' }>>) => void
   onDashboard: (spec: DashboardSpec) => void
+  onPlan: (plan: TaskPlan) => void
   onAnswer: (markdown: string, suggestions: string[]) => void
   /**
    * A write tool is waiting on a human. Persist the pending row keyed by
@@ -234,6 +238,7 @@ async function runToolCalls(
       const effectiveArgs = decision ? decision.args : args
       const result = await tool.run(effectiveArgs, ctx)
       if (tool.isDashboard) cb.onDashboard(effectiveArgs as DashboardSpec)
+      if (tool.isPlan) cb.onPlan(result as TaskPlan)
       cb.onStepUpdate(stepId, {
         status: 'success',
         result,

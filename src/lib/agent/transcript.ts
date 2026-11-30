@@ -40,8 +40,16 @@ export function toTranscript(steps: AgentStep[]): TranscriptItem[] {
     else for (const step of reads) items.push({ kind: 'step', step })
     reads = []
   }
+  // A checklist is redrawn on each turn the job moves. Only the newest copy of
+  // a job is live; older ones would sit there showing a stale "in progress".
+  const newestPlan = new Map<string, string>()
+  for (const step of steps) {
+    if (step.kind === 'plan') newestPlan.set(step.plan.title.trim().toLowerCase(), step.id)
+  }
+
   for (const step of steps) {
     if (isHousekeeping(step)) continue
+    if (step.kind === 'plan' && newestPlan.get(step.plan.title.trim().toLowerCase()) !== step.id) continue
     if (isRead(step)) {
       reads.push(step)
       continue

@@ -48,6 +48,7 @@ import {
   type GatewayRequest,
   type HttpMethod,
 } from './platform-api'
+import { normalisePlan, TASK_STATUSES } from './plan'
 import type { ConfirmRequest } from './types'
 
 // ── plumbing ────────────────────────────────────────────────────
@@ -1447,6 +1448,47 @@ const platformAction: AgentTool = {
   },
 }
 
+// ── the step-by-step card ───────────────────────────────────────
+
+const showSteps: AgentTool = {
+  name: 'show_steps',
+  icon: 'list',
+  quiet: true,
+  isPlan: true,
+  summary: args => `Updated the steps for "${str(args.title)}"`,
+  schema: {
+    type: 'function',
+    function: {
+      name: 'show_steps',
+      description:
+        'Show or update the step-by-step card for a job that takes several steps — setting up a new group, issuing certificates for a class, anything with two or more actions or several details to collect. Staff see one checklist that ticks off as the job moves. Call it at the start with the whole job laid out, and again every time a step finishes or the plan changes — always the full list, same title. Send it in the same turn as your next tool call rather than on its own. Not for a single action or a question.',
+      parameters: {
+        type: 'object',
+        properties: {
+          title: { type: 'string', description: 'The job in a few words, e.g. "New truck group". Keep it identical on every update.' },
+          steps: {
+            type: 'array',
+            description: 'Three to six steps, in order, each a few plain words in the staff member’s language.',
+            items: {
+              type: 'object',
+              properties: {
+                label: { type: 'string', description: 'e.g. "Name and type", "Add the students", "Schedule the classes".' },
+                status: { type: 'string', enum: TASK_STATUSES, description: '"active" for the one step in progress or waiting on the staff member; "done", "todo" or "skipped" for the rest.' },
+                note: { type: 'string', description: 'Optional few words of detail once known, e.g. "Truck · 8 students", "Starts 6 January".' },
+              },
+              required: ['label', 'status'],
+              additionalProperties: false,
+            },
+          },
+        },
+        required: ['title', 'steps'],
+        additionalProperties: false,
+      },
+    },
+  },
+  run: async args => normalisePlan(args),
+}
+
 // ── registry ────────────────────────────────────────────────────
 
 export const AGENT_TOOLS: Record<string, AgentTool> = Object.fromEntries(
@@ -1459,6 +1501,7 @@ export const AGENT_TOOLS: Record<string, AgentTool> = Object.fromEntries(
     registrations,
     previewSchedule,
     renderDashboard,
+    showSteps,
     createGroup,
     scheduleClasses,
     moveClass,

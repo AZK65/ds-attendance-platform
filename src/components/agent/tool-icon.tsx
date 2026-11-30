@@ -2,6 +2,7 @@ import {
   Award,
   BarChart3,
   CalendarDays,
+  ListChecks,
   MessageSquare,
   Search,
   User,
@@ -18,6 +19,7 @@ const ICONS: Record<string, ComponentType<{ className?: string }>> = {
   chart: BarChart3,
   message: MessageSquare,
   award: Award,
+  list: ListChecks,
 }
 
 export function ToolIcon({ icon, className = 'h-4 w-4' }: { icon: string; className?: string }) {

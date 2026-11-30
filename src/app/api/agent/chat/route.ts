@@ -1,5 +1,6 @@
 import { NextRequest } from 'next/server'
 import { staffOr401 } from '@/lib/assistant/auth'
+import { compactHistory } from '@/lib/agent/history'
 import { buildAgentSystemPrompt } from '@/lib/agent/prompt'
 import { AGENT_TOOLS } from '@/lib/agent/tools'
 import { runAgent, type Approval, type RunCallbacks } from '@/lib/agent/run'
@@ -132,7 +133,9 @@ export async function POST(request: NextRequest) {
   }
 
   const steps: AgentStep[] = [...chat.steps]
-  const messages: LlmMessage[] = [...chat.messages]
+  // A new turn shortens the bulky results of finished ones; resuming a paused
+  // turn leaves them alone, because that turn is still using them.
+  const messages: LlmMessage[] = approval ? [...chat.messages] : compactHistory(chat.messages)
 
   // The system prompt carries the current time, so it is rebuilt each turn and
   // kept out of storage.
@@ -199,6 +202,23 @@ export async function POST(request: NextRequest) {
         },
         onDashboard: spec => {
           const step: AgentStep = { id: `dash-${Date.now()}-${steps.length}`, kind: 'dashboard', spec }
+          steps.push(step)
+          send({ type: 'step', step })
+        },
+        onPlan: plan => {
+          // One checklist per turn: an update replaces the card already
+          // drawn for this turn instead of stacking a second one under it.
+          let lastUser = -1
+          steps.forEach((step, index) => {
+            if (step.kind === 'user') lastUser = index
+          })
+          const existing = steps.find((step, index) => index > lastUser && step.kind === 'plan')
+          if (existing && existing.kind === 'plan') {
+            existing.plan = plan
+            send({ type: 'step', step: existing })
+            return
+          }
+          const step: AgentStep = { id: `plan-${Date.now()}-${steps.length}`, kind: 'plan', plan }
           steps.push(step)
           send({ type: 'step', step })
         },
