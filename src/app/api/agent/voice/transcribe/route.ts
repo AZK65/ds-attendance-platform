@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { staffOr401 } from '@/lib/assistant/auth'
-import { transcribe } from '@/lib/agent/voice'
+import { isAgentLanguage } from '@/lib/agent/types'
+import { transcribeForStaff } from '@/lib/agent/voice'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -11,8 +12,8 @@ const MAX_BYTES = 20 * 1024 * 1024
  * Microphone → text. The recording goes out to OpenRouter from the server, so
  * the API key never reaches the browser.
  *
- * No language is pinned: the provider detects it. That is what lets one mic
- * button handle English, French, Urdu and Arabic.
+ * `language` is only sent when staff pinned one. Left out, the provider
+ * detects it — and Urdu that comes back in Hindi script is put right.
  */
 export async function POST(request: NextRequest) {
   const denied = await staffOr401(request)
@@ -39,7 +40,8 @@ export async function POST(request: NextRequest) {
   const name = typeof form.get('filename') === 'string' ? String(form.get('filename')) : 'speech.webm'
 
   try {
-    const result = await transcribe(file, name.slice(0, 80))
+    const pinned = form.get('language')
+    const result = await transcribeForStaff(file, name.slice(0, 80), isAgentLanguage(pinned) ? pinned : undefined)
     if (!result.text) {
       return NextResponse.json({ error: 'Nothing was picked up. Try again a bit closer to the mic.' }, { status: 422 })
     }

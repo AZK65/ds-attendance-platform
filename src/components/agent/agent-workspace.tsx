@@ -6,7 +6,8 @@ import { AlertCircle, MessageSquarePlus, PanelLeftClose, PanelLeftOpen, Sparkles
 import { ComposerBar } from './composer-bar'
 import { AgentRunView } from './agent-run-view'
 import type { ChatSummary, PendingAttachment } from './use-agent-run'
-import type { AgentLanguage, AgentRunState } from '@/lib/agent/types'
+import type { LanguageChoice } from '@/lib/agent/language'
+import type { AgentRunState } from '@/lib/agent/types'
 import type { MicState } from './use-voice'
 
 const EASE = [0.22, 1, 0.36, 1] as const
@@ -59,7 +60,7 @@ export function AgentWorkspace({
   busy: boolean
   error: string | null
   draft: string
-  language: AgentLanguage
+  language: LanguageChoice
   mic: MicState
   speakEnabled: boolean
   speaking: boolean
@@ -70,7 +71,7 @@ export function AgentWorkspace({
   onStop: () => void
   onMicToggle: () => void
   onSpeakToggle: () => void
-  onLanguageChange: (language: AgentLanguage) => void
+  onLanguageChange: (language: LanguageChoice) => void
   attachments: PendingAttachment[]
   onAddFiles: (files: File[]) => void
   onRemoveAttachment: (index: number) => void
@@ -287,7 +288,6 @@ export function AgentWorkspace({
                 <AgentRunView
                   state={state}
                   busy={busy}
-                  language={language}
                   speakEnabled={speakEnabled}
                   speaking={speaking}
                   onSpeak={onSpeak}

@@ -9,9 +9,11 @@ import { AgentWorkspace } from './agent-workspace'
 import { useAgentRun, type PendingAttachment } from './use-agent-run'
 import { MAX_ATTACHMENTS, readAttachment } from './read-attachment'
 import { useSpokenReply, useVoiceInput } from './use-voice'
-import { isAgentLanguage, type AgentLanguage } from '@/lib/agent/types'
+import { detectLanguage, isLanguageChoice, type LanguageChoice } from '@/lib/agent/language'
 
-const LANGUAGE_KEY = 'qazi:agent:language'
+// A new key on purpose: the old one held a fixed language for everyone, and
+// the default is now to follow whatever the person speaks or types.
+const LANGUAGE_KEY = 'qazi:agent:language-choice'
 const SPRING = { type: 'spring', stiffness: 380, damping: 34 } as const
 
 /**
@@ -37,10 +39,11 @@ function AgentComposerInner() {
   const [collapsed, setCollapsed] = useState(false)
   const [hovered, setHovered] = useState(false)
   const [draft, setDraft] = useState('')
-  const [language, setLanguage] = useState<AgentLanguage>(() => {
+  const [language, setLanguage] = useState<LanguageChoice>(() => {
     const saved = window.localStorage.getItem(LANGUAGE_KEY)
-    return isAgentLanguage(saved) ? saved : 'en'
+    return isLanguageChoice(saved) ? saved : 'auto'
   })
+  const pinned = language === 'auto' ? null : language
   const [attachments, setAttachments] = useState<PendingAttachment[]>([])
   const [attachError, setAttachError] = useState<string | null>(null)
 
@@ -50,12 +53,13 @@ function AgentComposerInner() {
       setDraft(previous => (previous.trim() ? `${previous.trim()} ${text}` : text))
       setOpen(true)
     }, []),
+    pinned,
   )
   const spoken = useSpokenReply()
 
   const lastSpokenId = useRef<string | null>(null)
 
-  const changeLanguage = useCallback((next: AgentLanguage) => {
+  const changeLanguage = useCallback((next: LanguageChoice) => {
     setLanguage(next)
     window.localStorage.setItem(LANGUAGE_KEY, next)
   }, [])
@@ -88,8 +92,8 @@ function AgentComposerInner() {
     const latest = answers[answers.length - 1]
     if (!latest || latest.id === lastSpokenId.current) return
     lastSpokenId.current = latest.id
-    if (latest.kind === 'answer') void spoken.speak(latest.markdown, language)
-  }, [agent.state.steps, spoken, language])
+    if (latest.kind === 'answer') void spoken.speak(latest.markdown, pinned ?? detectLanguage(latest.markdown) ?? 'en')
+  }, [agent.state.steps, spoken, pinned])
 
   const addFiles = useCallback(
     async (files: File[]) => {
@@ -125,9 +129,9 @@ function AgentComposerInner() {
       setDraft('')
       if (text === undefined) setAttachments([])
       setAttachError(null)
-      agent.submit(value, language, files)
+      agent.submit(value, pinned ?? undefined, files)
     },
-    [agent, attachments, draft, language, voice],
+    [agent, attachments, draft, pinned, voice],
   )
 
   const toggleMic = useCallback(() => {
@@ -228,7 +232,7 @@ function AgentComposerInner() {
               attachments={attachments}
               onAddFiles={files => void addFiles(files)}
               onRemoveAttachment={index => setAttachments(previous => previous.filter((_, i) => i !== index))}
-              onSpeak={text => void spoken.speak(text, language)}
+              onSpeak={text => void spoken.speak(text, pinned ?? detectLanguage(text) ?? 'en')}
               onStopSpeaking={spoken.stop}
               onDecide={agent.resolveConfirm}
               onNewChat={agent.newChat}
