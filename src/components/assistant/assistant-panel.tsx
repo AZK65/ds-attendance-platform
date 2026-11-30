@@ -1,15 +1,13 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
-import { Sparkles } from 'lucide-react'
+import { Sparkles, ArrowUpRight, MessageCircle, GraduationCap, CalendarDays, Search } from 'lucide-react'
 import { Avatar } from '@/components/affectui/avatar'
 import { Button } from '@/components/affectui/button'
-import { DecisionInbox } from '@/components/affectui/decision-inbox'
 import { Dialog } from '@/components/affectui/dialog'
 import { MessageActions } from '@/components/affectui/message-actions'
 import { TextArea } from '@/components/affectui/text-area'
 import { ThinkingLoader } from '@/components/affectui/thinking-loader'
-import { ToolCallCard } from '@/components/affectui/tool-call-card'
 import { useSpeechInput, useSpokenReply } from './use-speech-input'
 import { emptySession, type AssistantChoice, type AssistantLanguage, type AssistantSession, type PendingAction, type StudentCard } from '@/lib/assistant/types'
 
@@ -32,7 +30,19 @@ dialog.assistant-fullscreen .ui-dlg__panel {
   border-radius: 0 !important;
 }
 dialog.assistant-fullscreen .ui-dlg__card { border-radius: 0; }
-dialog.assistant-fullscreen .ui-dlg__title { font-size: 22px; line-height: 1.3; }
+dialog.assistant-fullscreen .ui-dlg__head { padding: 20px 24px; border-bottom: 1px solid var(--border); align-items: center; }
+dialog.assistant-fullscreen .ui-dlg__title { font-size: 18px; line-height: 1.4; font-weight: 600; }
+dialog.assistant-fullscreen .ui-dlg__desc { font-size: 13px; }
+dialog.assistant-fullscreen .ui-dlg__body { padding: 24px; background: var(--background); }
+dialog.assistant-fullscreen .ui-dlg__foot { padding: 16px 24px 24px; background: var(--background); border-top: 1px solid var(--border); }
+dialog.assistant-fullscreen .ui-dlg__close { margin: 0; }
+dialog.assistant-fullscreen .assistant-composer { margin: 0 auto; max-width: 768px; }
+dialog.assistant-fullscreen .assistant-composer .ui-ta__box { border-radius: 12px; }
+@media (max-width: 640px) {
+  dialog.assistant-fullscreen .ui-dlg__head { padding: 16px; }
+  dialog.assistant-fullscreen .ui-dlg__body { padding: 16px; }
+  dialog.assistant-fullscreen .ui-dlg__foot { padding: 12px 16px max(16px, env(safe-area-inset-bottom)); }
+}
 `
 
 export function AssistantLauncher() {
@@ -63,7 +73,6 @@ function AssistantScreen({ onClose }: { onClose: () => void }) {
   const [said, setSaid] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [toolStarted, setToolStarted] = useState<number | undefined>(undefined)
   const editedWhileListening = useRef(false)
   const usedMic = useRef(false)
   const speechBase = useRef('')
@@ -88,7 +97,6 @@ function AssistantScreen({ onClose }: { onClose: () => void }) {
     if (!text && !extra.choiceId && !extra.confirmed) return
     if (speech.listening) speech.stop()
     setBusy(true)
-    setToolStarted(Date.now())
     setError(null)
     if (text) setSaid(text)
     try {
@@ -120,29 +128,32 @@ function AssistantScreen({ onClose }: { onClose: () => void }) {
 
   const question = turn?.text || 'Who is it for? I can look someone up, make a certificate, check a class or invoice, add them to a group, or send a WhatsApp.'
   const twoChoices = turn?.choices?.length === 2 ? turn.choices : null
-  const toolName = turn?.confirmation?.action || turn?.session.task || 'assistant'
-  const toolStatus = busy ? 'running' : error ? 'error' : 'success'
+  const suggestions = [
+    { label: 'Find a student', prompt: 'Find a student', icon: Search },
+    { label: 'Create a certificate', prompt: 'Create a certificate', icon: GraduationCap },
+    { label: 'Check classes', prompt: 'Check classes', icon: CalendarDays },
+    { label: 'Send a WhatsApp', prompt: 'Send a WhatsApp message', icon: MessageCircle },
+  ]
 
   return (
     <Dialog
       open
       onOpenChange={next => { if (!next) onClose() }}
       title="Assistant"
-      description="Talk or type. I ask one thing at a time."
+      description="Your school assistant · Type in English or Urdu, or speak Urdu"
       width="100vw"
       className="assistant-fullscreen"
       data-testid="assistant-panel"
       closeLabel="Close"
       footer={(
-        <div className="flex w-full flex-col gap-3 sm:flex-row sm:items-end">
+        <div className="assistant-composer flex w-full flex-col gap-3 sm:flex-row sm:items-end">
           <TextArea
             data-testid="assistant-composer"
             aria-label="Message. Speech shows up here so you can edit it."
-            label="Message"
             value={draft}
             minRows={2}
             maxRows={5}
-            placeholder="Type, or talk and then edit"
+            placeholder="Ask about a student, class, invoice or group…"
             onChange={event => {
               setDraft(event.target.value)
               if (speech.listening) editedWhileListening.current = true
@@ -155,7 +166,8 @@ function AssistantScreen({ onClose }: { onClose: () => void }) {
               data-testid="assistant-mic"
               aria-pressed={speech.listening}
               size="lg"
-              variant={speech.listening ? 'destructive' : 'primary'}
+              variant={speech.listening ? 'destructive' : 'secondary'}
+              disabled={busy}
               onClick={() => {
                 if (speech.listening) {
                   speech.stop()
@@ -166,9 +178,9 @@ function AssistantScreen({ onClose }: { onClose: () => void }) {
                 speech.start()
               }}
             >
-              {speech.listening ? 'Stop' : 'Talk'}
+              {speech.listening ? 'Stop listening' : 'Talk'}
             </Button>
-            <Button size="lg" variant="secondary" disabled={busy || !draft.trim()} onClick={() => { void send() }}>
+            <Button size="lg" variant="primary" disabled={busy || !draft.trim()} onClick={() => { void send() }}>
               Send
             </Button>
           </div>
@@ -176,70 +188,70 @@ function AssistantScreen({ onClose }: { onClose: () => void }) {
       )}
     >
       <style href="assistant-fullscreen" precedence="default">{FULLSCREEN}</style>
-      <div className="mx-auto flex w-full max-w-3xl flex-col gap-5 py-2">
-        <p data-testid="assistant-question" className="text-2xl font-semibold leading-snug text-balance">{busy ? 'One moment.' : question}</p>
-        {said ? <p className="text-base text-neutral-500">You said: {said}</p> : null}
-        <ThinkingLoader
-          variant="pill"
-          done={!busy && Boolean(turn)}
-          phases={busy ? ['Looking that up', 'Checking the school records'] : ['Ready']}
-          doneLabel={turn?.language === 'ur' ? 'ہو گیا' : 'Ready'}
-        />
-        {(busy || turn) ? (
-          <ToolCallCard
-            name={String(toolName)}
-            summary={turn?.students?.length ? `Found ${turn.students.map(student => student.name).join(', ')}` : 'School records'}
-            status={toolStatus}
-            startedAt={toolStarted}
-            error={error || undefined}
-            result={turn?.students?.length ? turn.students.map(student => ({ name: student.name, phone: student.phone, detail: student.detail })) : undefined}
-          />
-        ) : null}
+      <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 py-4 sm:py-8">
+        {!turn && !said && !busy ? (
+          <section aria-label="Getting started" className="flex flex-col gap-6">
+            <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-border bg-card text-foreground"><Sparkles className="h-6 w-6" aria-hidden /></div>
+            <div className="flex max-w-xl flex-col gap-2">
+              <p className="text-sm font-medium text-muted-foreground">Qazi assistant</p>
+              <h2 className="text-3xl font-semibold tracking-tight text-foreground">How can I help today?</h2>
+              <p data-testid="assistant-question" className="text-base text-muted-foreground">Find school records or start a task. Type in English or Urdu, or use the microphone to speak Urdu.</p>
+            </div>
+            <div className="grid gap-2 sm:grid-cols-2">
+              {suggestions.map(({ label, prompt, icon: Icon }) => (
+                <button key={label} type="button" onClick={() => { void send({ text: prompt }) }} className="group flex items-center gap-3 rounded-xl border border-border bg-card p-4 text-start text-sm font-medium text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                  <Icon className="h-5 w-5 text-muted-foreground" aria-hidden />
+                  <span className="flex-1">{label}</span><ArrowUpRight className="h-4 w-4 text-muted-foreground" aria-hidden />
+                </button>
+              ))}
+            </div>
+            <p className="text-sm text-muted-foreground">Actions such as sending a message require your confirmation first.</p>
+          </section>
+        ) : (
+          <section aria-label="Conversation" aria-busy={busy} className="flex flex-col gap-5">
+            {said ? <div className="ms-auto max-w-[85%] rounded-2xl bg-muted px-4 py-3 text-base text-foreground" dir="auto">{said}</div> : null}
+            {busy ? <div role="status"><ThinkingLoader variant="pill" phases={['Checking your request']} /></div> : turn ? (
+              <div className="flex items-start gap-3">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-border bg-card text-foreground"><Sparkles className="h-4 w-4" aria-hidden /></div>
+                <div className="min-w-0 flex-1 space-y-3 pt-1">
+                  <p className="text-sm font-medium text-muted-foreground">Qazi assistant</p>
+                  <p data-testid="assistant-question" className="whitespace-pre-wrap text-base leading-relaxed text-foreground" dir="auto">{question}</p>
+                  <MessageActions text={turn.text} actions={['speak', 'copy']} speaking={speaking} quiet={false} onSpeak={playing => { if (playing) void speak(turn.text, turn.language) }} />
+                </div>
+              </div>
+            ) : null}
+          </section>
+        )}
         {speaking ? (
-          <p data-testid="assistant-speaking" className="text-base text-neutral-600">
+          <p data-testid="assistant-speaking" className="text-sm text-muted-foreground" role="status">
             {turn?.language === 'ur' ? 'بول رہا ہوں' : 'Speaking'}: {spokenText}
           </p>
         ) : null}
-        {voiceNote ? <p className="text-base text-neutral-600" role="status">{voiceNote}</p> : null}
-        {turn?.text ? (
-          <MessageActions
-            text={turn.text}
-            actions={['speak', 'copy']}
-            speaking={speaking}
-            quiet={false}
-            onSpeak={playing => { if (playing) void speak(turn.text, turn.language) }}
-          />
-        ) : null}
+        {voiceNote ? <p className="text-sm text-muted-foreground" role="status">{voiceNote}</p> : null}
         {turn?.students?.length ? (
           <ul className="flex flex-col gap-3">
             {turn.students.map(student => (
-              <li key={student.id} className="flex items-center gap-4 rounded-2xl border border-neutral-200 bg-white px-4 py-4">
+              <li key={student.id} className="flex items-center gap-4 rounded-2xl border border-border bg-card p-4">
                 {student.image ? (
                   // Profile photos are stored data URLs. Signatures are never included.
                   // eslint-disable-next-line @next/next/no-img-element
-                  <img src={student.image} alt="" className="h-20 w-20 rounded-2xl object-cover" />
+                  <img src={student.image} alt="" className="h-12 w-12 rounded-xl object-cover" />
                 ) : (
                   <Avatar name={student.name} size={40} />
                 )}
                 <span>
-                  <span className="block text-xl font-semibold">{student.name}</span>
-                  <span className="block text-lg text-neutral-500">{student.phone || 'No phone'} · {student.detail}</span>
-                  {student.href ? <a href={student.href} className="text-lg font-medium underline">Open their page</a> : null}
+                  <span className="block text-base font-semibold text-foreground">{student.name}</span>
+                  <span className="block text-sm text-muted-foreground">{student.phone || 'No phone'} · {student.detail}</span>
+                  {student.href ? <a href={student.href} className="text-sm font-medium text-foreground underline underline-offset-4">Open profile</a> : null}
                 </span>
               </li>
             ))}
           </ul>
         ) : null}
         {twoChoices && !turn?.confirmation ? (
-          <DecisionInbox
-            decisions={[{
-              id: 'next',
-              title: question,
-              primary: twoChoices[0].label,
-              secondary: twoChoices[1].label,
-            }]}
-            onDecide={(_, answer) => { void send({ text: '', choiceId: answer === 'primary' ? twoChoices[0].id : twoChoices[1].id }) }}
-          />
+          <div className="flex flex-wrap gap-2" aria-label="Choose an option">
+            {twoChoices.map(choice => <Button key={choice.id} size="lg" variant="secondary" disabled={busy} onClick={() => { void send({ text: '', choiceId: choice.id }) }}>{choice.label}</Button>)}
+          </div>
         ) : null}
         {turn?.choices && turn.choices.length > 2 ? (
           <div className="flex flex-col gap-2">
@@ -256,11 +268,11 @@ function AssistantScreen({ onClose }: { onClose: () => void }) {
             <Button size="lg" data-testid="assistant-confirm" disabled={busy} onClick={() => { void send({ text: '', confirmed: true }) }}>Confirm</Button>
           </div>
         ) : null}
-        {error ? <p className="text-lg text-red-700" role="alert">{error}</p> : null}
-        <p className="text-base text-neutral-500" role="status">{speech.listening ? 'Listening in Urdu' : 'Urdu or English'}</p>
-        {speech.error ? <p className="text-lg text-red-700" role="alert">{speech.error}</p> : null}
+        {error ? <p className="rounded-xl border border-destructive bg-card p-4 text-sm text-destructive" role="alert">{error}</p> : null}
+        {speech.listening ? <p className="text-sm text-muted-foreground" role="status">Listening in Urdu</p> : null}
+        {speech.error ? <p className="text-sm text-destructive" role="alert">{speech.error}</p> : null}
         {speech.supported === false && !speech.error ? (
-          <p className="text-lg text-neutral-600" role="status">This browser cannot use the microphone. You can still type.</p>
+          <p className="text-sm text-muted-foreground" role="status">This browser cannot use the microphone. You can still type.</p>
         ) : null}
       </div>
     </Dialog>

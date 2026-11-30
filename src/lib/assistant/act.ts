@@ -7,6 +7,8 @@ import { POST as regenerateCertificate } from '@/app/api/certificate/regenerate/
 import { prisma } from '@/lib/db'
 import { activeInvoiceWhere } from '@/lib/invoice-deleted'
 import { loadStudentCalendarHistory } from '@/lib/student-calendar-history'
+import { findBestLocalStudent } from '@/lib/local-student-lookup'
+import { certificateStudentMatches } from './certificate-safety'
 import {
   addParticipantToGroup,
   checkWhatsAppNumber,
@@ -47,7 +49,15 @@ async function createCertificate(args: Record<string, string>, language: Assista
   const localId = args.source === 'local' ? args.studentId.replace(/^local-/, '') : ''
   const local = localId
     ? await prisma.student.findUnique({ where: { id: localId } })
-    : null
+    : await findBestLocalStudent({ phone: args.phone, name })
+  // The certificate endpoint overwrites every profile field it receives. Never
+  // send an incomplete payload for an external/contact-only match, and never
+  // let a fuzzy identity match replace a different person's record.
+  if (!local || !certificateStudentMatches({ name, phone: args.phone }, local)) {
+    return language === 'ur'
+      ? 'محفوظ طالب علم کی تصدیق نہیں ہو سکی۔ براہ کرم سرٹیفکیٹ صفحہ استعمال کریں۔'
+      : 'I could not safely match this student’s saved record. Please use the Certificates page to review their details.'
+  }
   const numbers = await requestJson(nextCertificateNumber, 'http://local/api/certificate/next-number')
   if (!numbers.ok) {
     const reason = typeof numbers.data.error === 'string' ? numbers.data.error : ''
@@ -157,8 +167,10 @@ async function addToGroup(args: Record<string, string>, language: AssistantLangu
   })
   const state = getWhatsAppState()
   let warning = ''
+  let added = false
   if (state.isConnected) {
     const result = await addParticipantToGroup(group.id, phone)
+    added = result.success
     if (!result.success) {
       const check = await checkWhatsAppNumber(phone).catch(() => null)
       warning = check && !check.registered
@@ -172,9 +184,12 @@ async function addToGroup(args: Record<string, string>, language: AssistantLangu
       : ' WhatsApp is off, so I saved them in the school list.'
     await recordGroupInvite(group.id, phone, 'unsent')
   }
+  if (!added) return language === 'ur'
+    ? `${args.studentName} کو اسکول کی فہرست میں محفوظ کیا گیا ہے۔${warning}`
+    : `${args.studentName} was saved in the school list for ${group.name}.${warning}`
   return language === 'ur'
-    ? `ہو گیا۔ ${args.studentName} اب ${group.name} میں ہیں۔${warning}`
-    : `Done. ${args.studentName} is in ${group.name}.${warning}`
+    ? `ہو گیا۔ ${args.studentName} اب ${group.name} میں ہیں۔`
+    : `Done. ${args.studentName} is in ${group.name}.`
 }
 
 async function sendWhatsApp(args: Record<string, string>, language: AssistantLanguage): Promise<string> {
