@@ -1,0 +1,1012 @@
+// What the agent can actually do.
+//
+// Three tiers, and the tier is the safety model:
+//   read     — runs the moment the model asks. Never changes anything.
+//   preview  — pure functions. Shows what a write WOULD do, touching nothing.
+//   write    — has a confirm(); the run stops and a human has to click.
+//
+// Tier is decided here, from measured blast radius, not by the model. The
+// model cannot promote a tool: if `confirm` exists, the gate is unconditional.
+
+import { NextRequest } from 'next/server'
+import { prisma } from '@/lib/db'
+import { activeInvoiceWhere } from '@/lib/invoice-deleted'
+import { findBestLocalStudent } from '@/lib/local-student-lookup'
+import { loadStudentCalendarHistory } from '@/lib/student-calendar-history'
+import { getPricing } from '@/lib/pricing'
+import { remainingCarPhaseModules } from '@/lib/car-program'
+import {
+  buildTheorySessions,
+  standardBreaksFor,
+  CLASS1_THEORY_REQUIRED_NET_MINUTES,
+  TEMPLATE_V2,
+  type TheoryDay,
+} from '@/lib/theory-hours'
+import { listTheorySessions } from '@/lib/theory-progress'
+import { getWhatsAppState } from '@/lib/whatsapp/client'
+import { lookupStudents, listAssistantGroups } from '@/lib/assistant/lookup'
+import { certificateStudentMatches } from '@/lib/assistant/certificate-safety'
+import { POST as saveStudent } from '@/app/api/students/route'
+import { POST as nextCertificateNumber } from '@/app/api/certificate/next-number/route'
+import { POST as regenerateCertificate } from '@/app/api/certificate/regenerate/route'
+import { POST as createGroupRoute } from '@/app/api/groups/create/route'
+import { POST as groupSetupRoute } from '@/app/api/groups/[groupId]/setup/route'
+import { PUT as groupScheduleRoute } from '@/app/api/groups/[groupId]/schedule/route'
+import { POST as groupMessageRoute } from '@/app/api/groups/[groupId]/message/route'
+import { POST as groupMembersRoute } from '@/app/api/groups/[groupId]/members/route'
+import type { AgentTool, ToolRunContext } from './run'
+import type { ConfirmRequest } from './types'
+
+// ── plumbing ────────────────────────────────────────────────────
+
+type GroupRouteHandler = (
+  request: NextRequest,
+  context: { params: Promise<{ groupId: string }> },
+) => Promise<Response>
+type SimpleHandler = (request: NextRequest) => Promise<Response>
+
+/**
+ * Calls a route handler in-process, the way src/lib/assistant/act.ts already
+ * does. This deliberately bypasses middleware: the caller is already an
+ * authenticated staff session, and going back out over HTTP would re-buffer
+ * the body against middleware's 10 MB cap.
+ */
+async function callRoute(
+  handler: SimpleHandler,
+  url: string,
+  body?: unknown,
+): Promise<{ ok: boolean; status: number; data: Record<string, unknown> }> {
+  const request = new NextRequest(url, {
+    method: 'POST',
+    headers: body ? { 'Content-Type': 'application/json' } : undefined,
+    body: body ? JSON.stringify(body) : undefined,
+  })
+  const response = await handler(request)
+  const data = (await response.json().catch(() => ({}))) as Record<string, unknown>
+  return { ok: response.ok, status: response.status, data }
+}
+
+async function callGroupRoute(
+  handler: GroupRouteHandler,
+  url: string,
+  params: { groupId: string },
+  body: unknown,
+  method: 'POST' | 'PUT' = 'POST',
+): Promise<{ ok: boolean; status: number; data: Record<string, unknown> }> {
+  const request = new NextRequest(url, {
+    method,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  const response = await handler(request, { params: Promise.resolve(params) })
+  const data = (await response.json().catch(() => ({}))) as Record<string, unknown>
+  return { ok: response.ok, status: response.status, data }
+}
+
+function str(value: unknown, fallback = ''): string {
+  return typeof value === 'string' ? value.trim() : fallback
+}
+
+function num(value: unknown): number | null {
+  const parsed = typeof value === 'number' ? value : Number(value)
+  return Number.isFinite(parsed) ? parsed : null
+}
+
+function strList(value: unknown): string[] {
+  return Array.isArray(value) ? value.map(entry => str(entry)).filter(Boolean) : []
+}
+
+function vehicle(value: unknown): 'car' | 'truck' {
+  // Mirrors src/app/api/groups/create/route.ts — anything not 'truck' is car.
+  return str(value).toLowerCase() === 'truck' ? 'truck' : 'car'
+}
+
+function failed(data: Record<string, unknown>, fallback: string): string {
+  return typeof data.error === 'string' && data.error ? data.error : fallback
+}
+
+// ── read tools ──────────────────────────────────────────────────
+
+const findStudents: AgentTool = {
+  name: 'find_students',
+  icon: 'search',
+  summary: args => `Looked up "${str(args.query)}"`,
+  schema: {
+    type: 'function',
+    function: {
+      name: 'find_students',
+      description:
+        'Search for students by name, phone, email, permit or contract number. Searches the school MySQL roster, the app profiles and WhatsApp contacts at once and merges them. Always call this before any action that names a student, so you are working from a real record rather than a name the user typed.',
+      parameters: {
+        type: 'object',
+        properties: { query: { type: 'string', description: 'Name, phone, email or permit number. At least 2 characters.' } },
+        required: ['query'],
+        additionalProperties: false,
+      },
+    },
+  },
+  run: async args => {
+    const results = await lookupStudents(str(args.query))
+    return { count: results.length, students: results.map(({ image, ...rest }) => rest) }
+  },
+}
+
+const listGroups: AgentTool = {
+  name: 'list_groups',
+  icon: 'users',
+  summary: () => 'Listed the active groups',
+  schema: {
+    type: 'function',
+    function: {
+      name: 'list_groups',
+      description:
+        'List every active (non-archived) group with its id, name, vehicleType ("car" = Class 5 theory cohort, "truck" = Class 1) and participant count. Call this to resolve a group name the user mentions into a group id.',
+      parameters: { type: 'object', properties: {}, additionalProperties: false },
+    },
+  },
+  run: async () => ({ groups: await listAssistantGroups() }),
+}
+
+const groupSchedule: AgentTool = {
+  name: 'get_group_schedule',
+  icon: 'calendar',
+  summary: args => `Read the schedule for ${str(args.groupId)}`,
+  schema: {
+    type: 'function',
+    function: {
+      name: 'get_group_schedule',
+      description:
+        'Read the theory sessions already on the calendar for one group. Use this before changing or adding classes so you can tell the user what exists today.',
+      parameters: {
+        type: 'object',
+        properties: { groupId: { type: 'string', description: 'Group id from list_groups.' } },
+        required: ['groupId'],
+        additionalProperties: false,
+      },
+    },
+  },
+  run: async args => {
+    const groupId = str(args.groupId)
+    const group = await prisma.group.findUnique({
+      where: { id: groupId },
+      select: { id: true, name: true, vehicleType: true, moduleNumber: true, participantCount: true },
+    })
+    if (!group) throw new Error(`No group with id ${groupId}`)
+    const sessions = await listTheorySessions(groupId).catch(() => [])
+    return { group, sessions }
+  },
+}
+
+const studentDetail: AgentTool = {
+  name: 'get_student_detail',
+  icon: 'user',
+  summary: args => `Pulled the file for ${str(args.name)}`,
+  schema: {
+    type: 'function',
+    function: {
+      name: 'get_student_detail',
+      description:
+        'For one named student: their saved app profile, their active invoices and their upcoming and recent classes. Use after find_students has given you an exact name and phone.',
+      parameters: {
+        type: 'object',
+        properties: {
+          name: { type: 'string', description: 'Exact full name as returned by find_students.' },
+          phone: { type: 'string', description: 'Phone as returned by find_students.' },
+        },
+        required: ['name'],
+        additionalProperties: false,
+      },
+    },
+  },
+  run: async args => {
+    const name = str(args.name)
+    const phone = str(args.phone)
+    const digits = phone.replace(/\D/g, '')
+    const [local, invoices, classes] = await Promise.all([
+      findBestLocalStudent({ phone, name }).catch(() => null),
+      prisma.invoice.findMany({
+        where: {
+          ...activeInvoiceWhere,
+          OR: [
+            { studentName: { contains: name } },
+            ...(digits.length >= 7 ? [{ studentPhone: { contains: digits.slice(-10) } }] : []),
+          ],
+        },
+        orderBy: { createdAt: 'desc' },
+        take: 10,
+        select: { invoiceNumber: true, total: true, paymentStatus: true, paidAt: true, invoiceDate: true, remainingBalance: true },
+      }),
+      loadStudentCalendarHistory({ studentName: name, phone }).catch(() => []),
+    ])
+    const today = new Date().toISOString().slice(0, 10)
+    return {
+      profile: local
+        ? { id: local.id, name: local.name, phone: local.phone, email: local.email, licenceNumber: local.licenceNumber }
+        : null,
+      invoices,
+      upcomingClasses: classes.filter(event => event.start_dt.slice(0, 10) >= today).slice(0, 5),
+      recentClasses: classes.filter(event => event.start_dt.slice(0, 10) < today).slice(-5),
+    }
+  },
+}
+
+const businessSummary: AgentTool = {
+  name: 'get_business_summary',
+  icon: 'chart',
+  summary: args => `Pulled ${strList(args.domains).join(', ') || 'business'} figures`,
+  schema: {
+    type: 'function',
+    function: {
+      name: 'get_business_summary',
+      description:
+        'Aggregate business figures. Ask only for the domains you need — each one is a separate database read. Amounts are CAD. Deleted invoices are always excluded.',
+      parameters: {
+        type: 'object',
+        properties: {
+          domains: {
+            type: 'array',
+            description: 'Which figures to pull.',
+            items: { type: 'string', enum: ['invoices', 'groups', 'certificates', 'attendance', 'messages', 'pricing'] },
+          },
+        },
+        required: ['domains'],
+        additionalProperties: false,
+      },
+    },
+  },
+  run: async args => {
+    const domains = new Set(strList(args.domains))
+    const out: Record<string, unknown> = {}
+
+    if (domains.has('invoices')) {
+      const [total, paid, unpaid, paidSum, unpaidSum] = await Promise.all([
+        prisma.invoice.count({ where: activeInvoiceWhere }),
+        prisma.invoice.count({ where: { ...activeInvoiceWhere, paymentStatus: 'paid' } }),
+        prisma.invoice.count({ where: { ...activeInvoiceWhere, paymentStatus: 'unpaid' } }),
+        prisma.invoice.aggregate({ where: { ...activeInvoiceWhere, paymentStatus: 'paid' }, _sum: { total: true } }),
+        prisma.invoice.aggregate({ where: { ...activeInvoiceWhere, paymentStatus: 'unpaid' }, _sum: { total: true } }),
+      ])
+      out.invoices = {
+        total,
+        paid,
+        unpaid,
+        collectedCad: paidSum._sum.total ?? 0,
+        outstandingCad: unpaidSum._sum.total ?? 0,
+      }
+    }
+
+    if (domains.has('groups')) {
+      const groups = await listAssistantGroups()
+      out.groups = {
+        active: groups.length,
+        car: groups.filter(group => group.vehicleType === 'car').length,
+        truck: groups.filter(group => group.vehicleType === 'truck').length,
+        archived: await prisma.group.count({ where: { archivedAt: { not: null } } }),
+      }
+    }
+
+    if (domains.has('certificates')) {
+      const [total, byType, settings] = await Promise.all([
+        prisma.certificate.count(),
+        prisma.certificate.groupBy({ by: ['certificateType'], _count: true }),
+        prisma.certificateSettings.findUnique({ where: { id: 'default' } }),
+      ])
+      out.certificates = {
+        total,
+        byType,
+        numbersRemaining: settings ? settings.attestationNumberEnd - settings.nextAttestationNumber : null,
+        nextAttestationNumber: settings?.nextAttestationNumber ?? null,
+      }
+    }
+
+    if (domains.has('attendance')) {
+      const [records, present, absent] = await Promise.all([
+        prisma.attendanceRecord.count(),
+        prisma.attendanceRecord.count({ where: { status: 'present' } }),
+        prisma.attendanceRecord.count({ where: { status: 'absent' } }),
+      ])
+      out.attendance = { records, present, absent }
+    }
+
+    if (domains.has('messages')) {
+      const [sent, failedCount] = await Promise.all([
+        prisma.messageLog.count({ where: { status: 'sent' } }),
+        prisma.messageLog.count({ where: { status: 'failed' } }),
+      ])
+      out.messages = { sent, failed: failedCount }
+    }
+
+    if (domains.has('pricing')) {
+      out.pricing = await getPricing().catch(() => null)
+    }
+
+    return out
+  },
+}
+
+// ── preview tool (pure, no side effects) ────────────────────────
+
+/**
+ * Normalises a model-supplied weekly pattern into TheoryDay, filling in the
+ * school's standard break times so the hour maths matches what the setup
+ * route will actually schedule. Falls back to the current Class 1 template.
+ */
+function truckDays(value: unknown): TheoryDay[] {
+  const fallback: TheoryDay[] = TEMPLATE_V2.days.map(day => ({
+    day: day.day,
+    start: day.start,
+    end: day.end,
+    breaks: day.breaks.map(entry => ({ ...entry })),
+  }))
+  if (!Array.isArray(value) || value.length === 0) return fallback
+
+  const parsed = value
+    .map(entry => entry as Record<string, unknown>)
+    .filter(entry => entry && num(entry.day) !== null && str(entry.start) && str(entry.end))
+    .map(entry => {
+      const day = num(entry.day)!
+      const start = str(entry.start)
+      const end = str(entry.end)
+      return { day, start, end, breaks: standardBreaksFor(day, start, end) }
+    })
+    .filter(day => day.day >= 0 && day.day <= 6)
+
+  return parsed.length > 0 ? parsed : fallback
+}
+
+const previewSchedule: AgentTool = {
+  name: 'preview_class_schedule',
+  icon: 'calendar',
+  summary: args => `Worked out the ${vehicle(args.vehicleType)} schedule from ${str(args.startDate)}`,
+  schema: {
+    type: 'function',
+    function: {
+      name: 'preview_class_schedule',
+      description:
+        'Work out exactly which class dates would be created, without creating anything. Always call this before schedule_group_classes and show the user the dates. For "truck" it lays out Class 1 theory sessions until the 75 required hours are met. For "car" it counts the weekly modules left in the phase.',
+      parameters: {
+        type: 'object',
+        properties: {
+          vehicleType: { type: 'string', enum: ['car', 'truck'], description: '"car" = Class 5, "truck" = Class 1.' },
+          startDate: { type: 'string', description: 'First class date, YYYY-MM-DD.' },
+          moduleNumber: { type: 'number', description: 'Car only: which module the group starts on, 1-12.' },
+          weeks: { type: 'number', description: 'Car only: how many weekly classes. Defaults to the rest of the phase.' },
+          days: {
+            type: 'array',
+            description: 'Truck only: override the weekly pattern. Defaults to Tue and Thu 17:30-21:30 plus Sat 08:30-17:30.',
+            items: {
+              type: 'object',
+              properties: {
+                day: { type: 'number', description: '0 = Sunday through 6 = Saturday.' },
+                start: { type: 'string', description: 'HH:MM, 24h.' },
+                end: { type: 'string', description: 'HH:MM, 24h.' },
+              },
+              required: ['day', 'start', 'end'],
+            },
+          },
+        },
+        required: ['vehicleType', 'startDate'],
+        additionalProperties: false,
+      },
+    },
+  },
+  run: async args => {
+    const startDate = str(args.startDate)
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate)) throw new Error('startDate must be YYYY-MM-DD')
+
+    if (vehicle(args.vehicleType) === 'truck') {
+      const built = buildTheorySessions(startDate, truckDays(args.days), CLASS1_THEORY_REQUIRED_NET_MINUTES)
+      return {
+        vehicleType: 'truck',
+        sessionCount: built.sessions.length,
+        totalNetHours: Math.round((built.totalNetMinutes / 60) * 10) / 10,
+        requiredHours: CLASS1_THEORY_REQUIRED_NET_MINUTES / 60,
+        warning: built.warning ?? null,
+        sessions: built.sessions.map(session => ({
+          sessionNumber: session.sessionNumber,
+          date: session.date,
+          start: session.start,
+          end: session.end,
+          netMinutes: session.netMinutes,
+        })),
+      }
+    }
+
+    const moduleNumber = num(args.moduleNumber) ?? 1
+    const weeks = num(args.weeks) ?? remainingCarPhaseModules(moduleNumber)
+    const dates: { moduleNumber: number; date: string }[] = []
+    const cursor = new Date(`${startDate}T12:00:00`)
+    for (let index = 0; index < Math.max(1, Math.min(12, weeks)); index += 1) {
+      const module = moduleNumber + index
+      if (module > 12) break
+      dates.push({ moduleNumber: module, date: cursor.toISOString().slice(0, 10) })
+      cursor.setDate(cursor.getDate() + 7)
+    }
+    return { vehicleType: 'car', startModule: moduleNumber, classCount: dates.length, classes: dates }
+  },
+}
+
+const renderDashboard: AgentTool = {
+  name: 'render_dashboard',
+  icon: 'chart',
+  isDashboard: true,
+  summary: args => `Drew "${str(args.title, 'dashboard')}"`,
+  schema: {
+    type: 'function',
+    function: {
+      name: 'render_dashboard',
+      description:
+        'Draw figures as metric tiles and charts in the conversation. Use it whenever the answer is numbers the user will compare — revenue over months, paid against unpaid, students per group. Still write a short answer afterwards; the dashboard does not replace it.',
+      parameters: {
+        type: 'object',
+        properties: {
+          title: { type: 'string' },
+          metrics: {
+            type: 'array',
+            description: 'Headline numbers, at most 4.',
+            items: {
+              type: 'object',
+              properties: {
+                label: { type: 'string' },
+                value: { type: 'string', description: 'Pre-formatted, e.g. "$12,480" or "37".' },
+                detail: { type: 'string' },
+              },
+              required: ['label', 'value'],
+            },
+          },
+          charts: {
+            type: 'array',
+            description: 'At most 2 charts.',
+            items: {
+              type: 'object',
+              properties: {
+                type: { type: 'string', enum: ['bar', 'line', 'pie'] },
+                title: { type: 'string' },
+                data: {
+                  type: 'array',
+                  items: {
+                    type: 'object',
+                    properties: { name: { type: 'string' }, value: { type: 'number' } },
+                    required: ['name', 'value'],
+                  },
+                },
+              },
+              required: ['type', 'title', 'data'],
+            },
+          },
+        },
+        additionalProperties: false,
+      },
+    },
+  },
+  run: async args => ({ rendered: true, title: str(args.title, 'dashboard'), metrics: (args.metrics as unknown[])?.length ?? 0 }),
+}
+
+// ── write tools ─────────────────────────────────────────────────
+
+const createGroup: AgentTool = {
+  name: 'create_group',
+  icon: 'users',
+  summary: args => `Created the ${vehicle(args.vehicleType)} group "${str(args.name)}"`,
+  schema: {
+    type: 'function',
+    function: {
+      name: 'create_group',
+      description:
+        'Create a new class group. This makes a REAL WhatsApp group and messages every participant an invite. There is no way to delete the WhatsApp group from this app afterwards. Confirm the name, the vehicle type and the full participant list with the user in writing before you call this.',
+      parameters: {
+        type: 'object',
+        properties: {
+          name: { type: 'string', description: 'Group name as it will appear in WhatsApp.' },
+          vehicleType: { type: 'string', enum: ['car', 'truck'], description: '"car" = Class 5 theory cohort, "truck" = Class 1. There is no Class 3 group type.' },
+          participants: { type: 'array', description: 'Phone numbers, digits only with country code, e.g. 15141234567.', items: { type: 'string' } },
+          participantNames: { type: 'array', description: 'Names in the same order as participants.', items: { type: 'string' } },
+        },
+        required: ['name', 'vehicleType'],
+        additionalProperties: false,
+      },
+    },
+  },
+  confirm: async args => {
+    const phones = strList(args.participants)
+    const type = vehicle(args.vehicleType)
+    const connected = getWhatsAppState().isConnected
+    return {
+      title: `Create the ${type === 'truck' ? 'Class 1 (truck)' : 'Class 5 (car)'} group "${str(args.name)}"`,
+      preview: [
+        `Creates a real WhatsApp group named "${str(args.name)}".`,
+        phones.length > 0
+          ? `Adds ${phones.length} ${phones.length === 1 ? 'person' : 'people'} to it.`
+          : 'Adds no participants yet — you can add them afterwards.',
+        'Saves the group, its contacts and its members in the platform.',
+        'Anyone WhatsApp cannot add directly is sent a private invite link instead.',
+      ],
+      warnings: [
+        'The WhatsApp group cannot be deleted from this app once it exists.',
+        ...(phones.length > 0 ? ['Participants see the group and the invite message immediately.'] : []),
+        ...(connected ? [] : ['WhatsApp is not connected right now, so this will fail.']),
+      ],
+      confirmLabel: 'Create the group',
+    } satisfies Omit<ConfirmRequest, 'token'>
+  },
+  run: async args => {
+    const result = await callRoute(createGroupRoute, 'http://local/api/groups/create', {
+      name: str(args.name),
+      vehicleType: vehicle(args.vehicleType),
+      participants: strList(args.participants),
+      participantNames: strList(args.participantNames),
+    })
+    if (!result.ok) throw new Error(failed(result.data, 'Could not create the group'))
+    return result.data
+  },
+}
+
+const scheduleClasses: AgentTool = {
+  name: 'schedule_group_classes',
+  icon: 'calendar',
+  summary: args => `Scheduled classes for ${str(args.groupId)}`,
+  schema: {
+    type: 'function',
+    function: {
+      name: 'schedule_group_classes',
+      description:
+        'Put a group\'s theory classes on the Teamup calendar and queue their reminders. Call preview_class_schedule first and show the user the dates. By default this also posts the schedule to the WhatsApp group — pass announce:false to stay silent.',
+      parameters: {
+        type: 'object',
+        properties: {
+          groupId: { type: 'string', description: 'Group id from list_groups.' },
+          vehicleType: { type: 'string', enum: ['car', 'truck'] },
+          startDate: { type: 'string', description: 'First class, YYYY-MM-DD.' },
+          classTime: { type: 'string', description: 'Car only. A range such as "5:00 PM to 7:00 PM".' },
+          moduleNumber: { type: 'number', description: 'Car only, 1-12.' },
+          weeks: { type: 'number', description: 'Car only. Defaults to the rest of the phase.' },
+          days: {
+            type: 'array',
+            description: 'Truck only: weekly pattern. Defaults to the standard Class 1 week.',
+            items: {
+              type: 'object',
+              properties: { day: { type: 'number' }, start: { type: 'string' }, end: { type: 'string' } },
+              required: ['day', 'start', 'end'],
+            },
+          },
+          announce: { type: 'boolean', description: 'Post the schedule to the WhatsApp group. Default true.' },
+        },
+        required: ['groupId', 'vehicleType', 'startDate'],
+        additionalProperties: false,
+      },
+    },
+  },
+  confirm: async args => {
+    const groupId = str(args.groupId)
+    const type = vehicle(args.vehicleType)
+    const announce = args.announce !== false
+    const group = await prisma.group.findUnique({ where: { id: groupId }, select: { name: true } })
+
+    let line = 'Creates the calendar events and their reminders.'
+    try {
+      if (type === 'truck') {
+        const built = buildTheorySessions(str(args.startDate), truckDays(args.days), CLASS1_THEORY_REQUIRED_NET_MINUTES)
+        const last = built.sessions[built.sessions.length - 1]
+        line = `Creates ${built.sessions.length} Class 1 theory sessions, ${str(args.startDate)} through ${last?.date ?? '?'}.`
+      } else {
+        const moduleNumber = num(args.moduleNumber) ?? 1
+        const weeks = num(args.weeks) ?? remainingCarPhaseModules(moduleNumber)
+        line = `Creates ${Math.max(1, Math.min(12, weeks))} weekly car classes from ${str(args.startDate)}, starting at module ${moduleNumber}.`
+      }
+    } catch {
+      // Fall back to the generic line rather than blocking the confirm.
+    }
+
+    return {
+      title: `Schedule classes for ${group?.name ?? groupId}`,
+      preview: [
+        line,
+        'Each class gets a Teamup calendar event and a reminder message queued for the students.',
+        announce
+          ? 'Posts the schedule to the WhatsApp group now.'
+          : 'Does not post anything to the WhatsApp group.',
+      ],
+      warnings: [
+        'Calendar events are not removed automatically if this is wrong — they have to be deleted by hand.',
+        ...(announce ? ['Students see the schedule message immediately.'] : []),
+      ],
+      confirmLabel: 'Schedule the classes',
+    } satisfies Omit<ConfirmRequest, 'token'>
+  },
+  run: async args => {
+    const groupId = str(args.groupId)
+    const type = vehicle(args.vehicleType)
+    const result = await callGroupRoute(
+      groupSetupRoute,
+      `http://local/api/groups/${encodeURIComponent(groupId)}/setup`,
+      { groupId },
+      {
+        scheduleClass: true,
+        vehicleType: type,
+        classDateISO: str(args.startDate),
+        classTime: str(args.classTime),
+        moduleNumber: num(args.moduleNumber) ?? undefined,
+        weeksToSchedule: num(args.weeks) ?? undefined,
+        truckDays: type === 'truck' ? truckDays(args.days) : undefined,
+        sendInitialNotification: args.announce !== false,
+      },
+    )
+    if (!result.ok) throw new Error(failed(result.data, 'Could not schedule the classes'))
+    return result.data
+  },
+}
+
+const moveClass: AgentTool = {
+  name: 'move_class',
+  icon: 'calendar',
+  summary: args => `Moved a class to ${str(args.date)} ${str(args.startTime)}`,
+  schema: {
+    type: 'function',
+    function: {
+      name: 'move_class',
+      description:
+        'Move one existing theory class to a new date or time. Get the eventId from get_group_schedule first. Car classes must fall between 07:00 and 20:00.',
+      parameters: {
+        type: 'object',
+        properties: {
+          groupId: { type: 'string' },
+          eventId: { type: 'string', description: 'Teamup event id from get_group_schedule.' },
+          date: { type: 'string', description: 'YYYY-MM-DD' },
+          startTime: { type: 'string', description: 'HH:MM, 24h' },
+          endTime: { type: 'string', description: 'HH:MM, 24h' },
+          announce: { type: 'boolean', description: 'Post a schedule-change notice to the WhatsApp group. Default true.' },
+        },
+        required: ['groupId', 'eventId', 'date', 'startTime', 'endTime'],
+        additionalProperties: false,
+      },
+    },
+  },
+  confirm: async args => {
+    const group = await prisma.group.findUnique({ where: { id: str(args.groupId) }, select: { name: true } })
+    const announce = args.announce !== false
+    return {
+      title: `Move a class for ${group?.name ?? str(args.groupId)}`,
+      preview: [
+        `Moves the class to ${str(args.date)}, ${str(args.startTime)}–${str(args.endTime)}.`,
+        'Re-queues the reminder for the new time.',
+        announce ? 'Posts a schedule-change notice to the WhatsApp group.' : 'Changes the time quietly, with no message to students.',
+      ],
+      warnings: announce ? ['Students are told about the change immediately.'] : [],
+      confirmLabel: 'Move the class',
+    } satisfies Omit<ConfirmRequest, 'token'>
+  },
+  run: async args => {
+    const groupId = str(args.groupId)
+    const result = await callGroupRoute(
+      groupScheduleRoute,
+      `http://local/api/groups/${encodeURIComponent(groupId)}/schedule`,
+      { groupId },
+      {
+        eventId: str(args.eventId),
+        date: str(args.date),
+        startTime: str(args.startTime),
+        endTime: str(args.endTime),
+        notifyGroup: args.announce !== false,
+      },
+      'PUT',
+    )
+    if (!result.ok) throw new Error(failed(result.data, 'Could not move the class'))
+    return result.data
+  },
+}
+
+const messageGroup: AgentTool = {
+  name: 'send_group_message',
+  icon: 'message',
+  summary: args => `Posted to ${str(args.groupId)}`,
+  schema: {
+    type: 'function',
+    function: {
+      name: 'send_group_message',
+      description:
+        'Post a message to a class WhatsApp group. Write the message in the language the group uses. It cannot be unsent.',
+      parameters: {
+        type: 'object',
+        properties: {
+          groupId: { type: 'string' },
+          message: { type: 'string', description: 'The exact text to post.' },
+        },
+        required: ['groupId', 'message'],
+        additionalProperties: false,
+      },
+    },
+  },
+  confirm: async args => {
+    const group = await prisma.group.findUnique({
+      where: { id: str(args.groupId) },
+      select: { name: true, participantCount: true },
+    })
+    return {
+      title: `Post to ${group?.name ?? str(args.groupId)}`,
+      preview: [
+        `Sends this to ${group?.participantCount ?? 'the'} group ${group?.participantCount === 1 ? 'member' : 'members'}:`,
+        `"${str(args.message)}"`,
+      ],
+      warnings: ['A WhatsApp message cannot be unsent once it is delivered.'],
+      confirmLabel: 'Send it',
+    } satisfies Omit<ConfirmRequest, 'token'>
+  },
+  run: async args => {
+    const groupId = str(args.groupId)
+    const result = await callGroupRoute(
+      groupMessageRoute,
+      `http://local/api/groups/${encodeURIComponent(groupId)}/message`,
+      { groupId },
+      { message: str(args.message) },
+    )
+    if (!result.ok) throw new Error(failed(result.data, 'Could not send the message'))
+    return result.data
+  },
+}
+
+const addMember: AgentTool = {
+  name: 'add_group_member',
+  icon: 'user',
+  summary: args => `Added ${str(args.name) || str(args.phone)} to a group`,
+  schema: {
+    type: 'function',
+    function: {
+      name: 'add_group_member',
+      description: 'Add one person to an existing class group. They are added to the real WhatsApp group, or sent an invite link if WhatsApp cannot add them directly.',
+      parameters: {
+        type: 'object',
+        properties: {
+          groupId: { type: 'string' },
+          phone: { type: 'string', description: 'Digits only with country code.' },
+          name: { type: 'string' },
+        },
+        required: ['groupId', 'phone'],
+        additionalProperties: false,
+      },
+    },
+  },
+  confirm: async args => {
+    const group = await prisma.group.findUnique({ where: { id: str(args.groupId) }, select: { name: true } })
+    return {
+      title: `Add ${str(args.name) || str(args.phone)} to ${group?.name ?? str(args.groupId)}`,
+      preview: [
+        `Adds ${str(args.phone)} to the WhatsApp group.`,
+        'If WhatsApp refuses, sends them a private invite link instead.',
+      ],
+      warnings: ['The person is added to a group with other students, who will see them.'],
+      confirmLabel: 'Add them',
+    } satisfies Omit<ConfirmRequest, 'token'>
+  },
+  run: async args => {
+    const groupId = str(args.groupId)
+    const result = await callGroupRoute(
+      groupMembersRoute,
+      `http://local/api/groups/${encodeURIComponent(groupId)}/members`,
+      { groupId },
+      { phone: str(args.phone), name: str(args.name) },
+    )
+    if (!result.ok) throw new Error(failed(result.data, 'Could not add them to the group'))
+    return result.data
+  },
+}
+
+// Bulk certificates. There is no server-side batch endpoint on this platform,
+// so this is the client-side loop from src/app/certificate/page.tsx moved to
+// the server, with the per-student identity gate from act.ts kept intact.
+//
+// The number allocator consumes a contract + attestation pair with NO release
+// path, so: pre-flight the remaining range, allocate per student immediately
+// before persisting, and isolate failures per row.
+
+type CertificateTarget = { name: string; phone: string }
+
+function certificateTargets(value: unknown): CertificateTarget[] {
+  if (!Array.isArray(value)) return []
+  return value
+    .map(entry => entry as Record<string, unknown>)
+    .map(entry => ({ name: str(entry?.name), phone: str(entry?.phone) }))
+    .filter(entry => entry.name.length > 1)
+    .slice(0, 40)
+}
+
+async function resolveTargets(targets: CertificateTarget[]) {
+  const resolved: { target: CertificateTarget; local: Awaited<ReturnType<typeof findBestLocalStudent>>; ok: boolean }[] = []
+  for (const target of targets) {
+    const local = await findBestLocalStudent({ phone: target.phone, name: target.name }).catch(() => null)
+    const ok = Boolean(local && certificateStudentMatches({ name: target.name, phone: target.phone }, local))
+    resolved.push({ target, local, ok })
+  }
+  return resolved
+}
+
+const createCertificates: AgentTool = {
+  name: 'create_certificates',
+  icon: 'award',
+  summary: args => {
+    const count = certificateTargets(args.students).length
+    return `Issued ${count} ${count === 1 ? 'certificate' : 'certificates'}`
+  },
+  schema: {
+    type: 'function',
+    function: {
+      name: 'create_certificates',
+      description:
+        'Issue SAAQ certificates for one or more students in one go. Each certificate permanently consumes the next contract and attestation number — those numbers can never be reused, even if the certificate is deleted afterwards. Use find_students first so every name and phone is exact. Maximum 40 students per call.',
+      parameters: {
+        type: 'object',
+        properties: {
+          students: {
+            type: 'array',
+            description: 'The students to certify, with the exact name and phone from find_students.',
+            items: {
+              type: 'object',
+              properties: { name: { type: 'string' }, phone: { type: 'string' } },
+              required: ['name', 'phone'],
+            },
+          },
+          certificateType: {
+            type: 'string',
+            enum: ['phase1', 'full'],
+            description: '"phase1" = learner stage, "full" = completed course (ticks the Réussi boxes).',
+          },
+        },
+        required: ['students', 'certificateType'],
+        additionalProperties: false,
+      },
+    },
+  },
+  confirm: async args => {
+    const targets = certificateTargets(args.students)
+    const type = str(args.certificateType) === 'phase1' ? 'phase1' : 'full'
+    const resolved = await resolveTargets(targets)
+    const eligible = resolved.filter(entry => entry.ok)
+    const skipped = resolved.filter(entry => !entry.ok)
+    const settings = await prisma.certificateSettings.findUnique({ where: { id: 'default' } })
+    const remaining = settings ? settings.attestationNumberEnd - settings.nextAttestationNumber : null
+    const firstNumber = settings?.nextAttestationNumber ?? null
+
+    const preview = [
+      `Issues ${eligible.length} ${type === 'phase1' ? 'Phase 1' : 'full'} ${eligible.length === 1 ? 'certificate' : 'certificates'}: ${
+        eligible.map(entry => entry.target.name).join(', ') || 'none'
+      }.`,
+    ]
+    if (firstNumber !== null && eligible.length > 0) {
+      preview.push(`Uses attestation numbers ${firstNumber} to ${firstNumber + eligible.length - 1}.`)
+    }
+    preview.push('Saves each student record first, then builds the PDF.')
+    if (skipped.length > 0) {
+      preview.push(
+        `Skips ${skipped.length}: ${skipped
+          .map(entry => entry.target.name)
+          .join(', ')} — no saved profile whose name and phone both match, so the certificate page is needed for them.`,
+      )
+    }
+
+    const warnings = ['Each certificate permanently uses up a contract and attestation number. Deleting the certificate afterwards does not give the number back.']
+    if (remaining !== null && eligible.length > remaining) {
+      warnings.push(`Only ${remaining} numbers are left in the configured range — this run would stop partway through.`)
+    }
+    if (eligible.length === 0) {
+      warnings.push('No student here can be matched safely, so nothing would be issued.')
+    }
+
+    return {
+      title: `Issue ${eligible.length} ${eligible.length === 1 ? 'certificate' : 'certificates'}`,
+      preview,
+      warnings,
+      confirmLabel: eligible.length > 0 ? `Issue ${eligible.length}` : 'Nothing to issue',
+    } satisfies Omit<ConfirmRequest, 'token'>
+  },
+  run: async args => {
+    const targets = certificateTargets(args.students)
+    const type = str(args.certificateType) === 'phase1' ? 'phase1' : 'full'
+    const resolved = await resolveTargets(targets)
+
+    const issued: { name: string; contractNumber: string; attestationNumber: string; pdf: boolean }[] = []
+    const skipped: { name: string; reason: string }[] = []
+
+    for (const entry of resolved) {
+      const { target, local, ok } = entry
+      if (!ok || !local) {
+        skipped.push({ name: target.name, reason: 'No saved profile with a matching name and phone' })
+        continue
+      }
+
+      // Allocate immediately before persisting, one at a time. Allocating the
+      // whole batch up front would burn every number if row 3 fails.
+      const numbers = await callRoute(nextCertificateNumber, 'http://local/api/certificate/next-number')
+      if (!numbers.ok) {
+        skipped.push({ name: target.name, reason: failed(numbers.data, 'Could not get a certificate number') })
+        // A number failure is usually an exhausted range: stop rather than
+        // hammering the allocator once per remaining student.
+        break
+      }
+
+      const profile: Record<string, unknown> = {
+        name: local.name,
+        phone: local.phone || target.phone || '',
+        phoneAlt: local.phoneAlt || '',
+        address: local.address || '',
+        apartment: local.apartment || '',
+        municipality: local.municipality || '',
+        province: local.province || '',
+        postalCode: local.postalCode || '',
+        licenceNumber: local.licenceNumber || '',
+        registrationDate: local.registrationDate || '',
+        expiryDate: local.expiryDate || '',
+        certificateType: type,
+        contractNumber: String(numbers.data.contractNumber || ''),
+        attestationNumber: String(numbers.data.attestationNumber || ''),
+        localStudentId: local.id,
+      }
+      for (let index = 1; index <= 12; index += 1) {
+        profile[`module${index}Date`] = (local as unknown as Record<string, string>)[`module${index}Date`] || ''
+      }
+      for (let index = 1; index <= 15; index += 1) {
+        profile[`sortie${index}Date`] = (local as unknown as Record<string, string>)[`sortie${index}Date`] || ''
+      }
+
+      const saved = await callRoute(saveStudent, 'http://local/api/students', profile)
+      if (!saved.ok) {
+        skipped.push({ name: target.name, reason: failed(saved.data, 'Could not save the student record') })
+        continue
+      }
+
+      const certificate = saved.data.certificate as { id?: string } | undefined
+      const student = saved.data.student as { id?: string } | undefined
+      let pdf = false
+      if (certificate?.id && student?.id) {
+        const rendered = await regenerateCertificate(
+          new NextRequest('http://local/api/certificate/regenerate', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ studentId: student.id, certificateId: certificate.id, certificateType: type }),
+          }),
+        ).catch(() => null)
+        pdf = Boolean(rendered?.ok)
+      }
+
+      issued.push({
+        name: local.name,
+        contractNumber: String(numbers.data.contractNumber || ''),
+        attestationNumber: String(numbers.data.attestationNumber || ''),
+        pdf,
+      })
+    }
+
+    return {
+      issuedCount: issued.length,
+      issued,
+      skippedCount: skipped.length,
+      skipped,
+      note:
+        issued.length > 0
+          ? 'The records are saved. PDFs download from the Certificates page; any marked pdf:false still have a saved record and can be re-rendered there.'
+          : 'Nothing was issued.',
+    }
+  },
+}
+
+// ── registry ────────────────────────────────────────────────────
+
+export const AGENT_TOOLS: Record<string, AgentTool> = Object.fromEntries(
+  [
+    findStudents,
+    listGroups,
+    groupSchedule,
+    studentDetail,
+    businessSummary,
+    previewSchedule,
+    renderDashboard,
+    createGroup,
+    scheduleClasses,
+    moveClass,
+    messageGroup,
+    addMember,
+    createCertificates,
+  ].map(tool => [tool.name, tool]),
+)
+
+export const WRITE_TOOL_NAMES = Object.values(AGENT_TOOLS)
+  .filter(tool => Boolean(tool.confirm))
+  .map(tool => tool.name)

@@ -1332,3 +1332,48 @@ model SaaqAttestationFile {
   @@unique([attestationId, version])
   @@index([attestationId])
 }
+
+// ── Staff agent ────────────────────────────────────────────────
+// The agent transcript is stored as two JSON blobs per chat: `steps` is what
+// the UI re-renders, `messages` is the LLM conversation used to continue with
+// full context. Same split the composer keeps in memory, so reopening an old
+// chat and continuing it are the same code path.
+
+model AgentChat {
+  id        String               @id @default(cuid())
+  title     String               @default("New chat")
+  // Last language the agent answered in: en | fr | ur | ar.
+  language  String               @default("en")
+  // JSON AgentStep[] — see src/lib/agent/types.ts
+  steps     String               @default("[]")
+  // JSON LlmMessage[] — system prompt is rebuilt per turn and not stored.
+  messages  String               @default("[]")
+  createdAt DateTime             @default(now())
+  updatedAt DateTime             @updatedAt
+  pending   AgentPendingAction[]
+
+  @@index([updatedAt])
+}
+
+// A write tool that has been proposed but not yet approved by a human. The
+// model never executes one of these directly: the run stops, the UI shows the
+// preview, and only an explicit click resumes it with this token.
+model AgentPendingAction {
+  token      String    @id
+  chatId     String
+  toolName   String
+  // JSON arguments as the model produced them. Replayed verbatim on approval
+  // so what runs is exactly what was previewed.
+  args       String
+  // JSON ConfirmRequest — the preview text shown to the person.
+  confirm    String
+  toolCallId String
+  createdAt  DateTime  @default(now())
+  expiresAt  DateTime
+  resolvedAt DateTime?
+  // approved | rejected | expired
+  outcome    String?
+  chat       AgentChat @relation(fields: [chatId], references: [id], onDelete: Cascade)
+
+  @@index([chatId, createdAt])
+}
