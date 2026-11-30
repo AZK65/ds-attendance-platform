@@ -127,6 +127,34 @@
   --sidebar-ring: oklch(0.556 0 0);
 }
 
+/* affectUI token bridge.
+   The primitives in src/components/affectui read --aui-* and fall back to a
+   fixed light palette. Without this block they ignore the app's theme and stay
+   light-on-light in dark mode. Map them onto the tokens above instead. */
+:root {
+  --aui-ink: var(--foreground);
+  --aui-muted: var(--muted-foreground);
+  --aui-surface: var(--card);
+  --aui-subtle: var(--muted);
+  --aui-border: var(--border);
+  --aui-focus: var(--ring);
+  --aui-placeholder: var(--muted-foreground);
+  --aui-danger: var(--destructive);
+  --aui-red: var(--color-brand-red);
+  --aui-success: oklch(0.63 0.17 149);
+  --aui-radius-sm: var(--radius-sm);
+  --aui-radius: var(--radius-md);
+  --aui-radius-lg: var(--radius-lg);
+  --aui-font: var(--font-geist-sans);
+  --aui-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --aui-shadow-card: 0 1px 2px oklch(0 0 0 / 6%), 0 8px 24px oklch(0 0 0 / 6%);
+}
+
+.dark {
+  --aui-success: oklch(0.7 0.15 149);
+  --aui-shadow-card: 0 1px 2px oklch(0 0 0 / 40%), 0 8px 24px oklch(0 0 0 / 35%);
+}
+
 @layer base {
   * {
     @apply border-border outline-ring/50;

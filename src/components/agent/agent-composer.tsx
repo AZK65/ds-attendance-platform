@@ -1,0 +1,210 @@
+'use client'
+
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { AnimatePresence, motion } from 'motion/react'
+import { Sparkles } from 'lucide-react'
+import { ComposerBar, COMPOSER_LAYOUT_ID } from './composer-bar'
+import { AgentWorkspace } from './agent-workspace'
+import { useAgentRun } from './use-agent-run'
+import { useSpokenReply, useVoiceInput } from './use-voice'
+import { isAgentLanguage, type AgentLanguage } from '@/lib/agent/types'
+
+const LANGUAGE_KEY = 'qazi:agent:language'
+const SPRING = { type: 'spring', stiffness: 380, damping: 34 } as const
+
+/**
+ * Mounted once, on every staff page. Fixed to the bottom of the viewport, so
+ * it does not matter where in the tree it sits.
+ *
+ * The floating bar and the workspace's bottom bar are the same component with
+ * the same layoutId, so opening the workspace reads as the bar growing into
+ * it rather than a panel appearing over the page.
+ */
+export function AgentComposer() {
+  const [open, setOpen] = useState(false)
+  const [collapsed, setCollapsed] = useState(false)
+  const [hovered, setHovered] = useState(false)
+  const [draft, setDraft] = useState('')
+  const [language, setLanguage] = useState<AgentLanguage>('en')
+  const [mounted, setMounted] = useState(false)
+
+  const agent = useAgentRun()
+  const voice = useVoiceInput(
+    useCallback((text: string) => {
+      setDraft(previous => (previous.trim() ? `${previous.trim()} ${text}` : text))
+      setOpen(true)
+    }, []),
+  )
+  const spoken = useSpokenReply()
+
+  const lastSpokenId = useRef<string | null>(null)
+
+  useEffect(() => setMounted(true), [])
+
+  useEffect(() => {
+    const saved = window.localStorage.getItem(LANGUAGE_KEY)
+    if (isAgentLanguage(saved)) setLanguage(saved)
+  }, [])
+
+  const changeLanguage = useCallback((next: AgentLanguage) => {
+    setLanguage(next)
+    window.localStorage.setItem(LANGUAGE_KEY, next)
+  }, [])
+
+  // Collapse on scroll down, come back on scroll up. Capture phase so inner
+  // scroll containers count too; `last` is seeded once, not per event, or a
+  // single scroll never reads as "down".
+  useEffect(() => {
+    if (open) return
+    let last = 0
+    const onScroll = (event: Event) => {
+      const target = event.target as HTMLElement | null
+      const top =
+        target instanceof HTMLElement && typeof target.scrollTop === 'number' && target !== document.body
+          ? target.scrollTop
+          : window.scrollY
+      if (top <= 40) setCollapsed(false)
+      else if (top > last + 2) setCollapsed(true)
+      else if (top < last - 2) setCollapsed(false)
+      last = top
+    }
+    window.addEventListener('scroll', onScroll, true)
+    return () => window.removeEventListener('scroll', onScroll, true)
+  }, [open])
+
+  // Read the newest answer aloud when speech is on.
+  useEffect(() => {
+    if (!spoken.enabled) return
+    const answers = agent.state.steps.filter(step => step.kind === 'answer')
+    const latest = answers[answers.length - 1]
+    if (!latest || latest.id === lastSpokenId.current) return
+    lastSpokenId.current = latest.id
+    if (latest.kind === 'answer') void spoken.speak(latest.markdown, language)
+  }, [agent.state.steps, spoken, language])
+
+  const send = useCallback(
+    (text?: string) => {
+      const value = (text ?? draft).trim()
+      if (!value || agent.busy) return
+      if (voice.state === 'recording') voice.stop()
+      setOpen(true)
+      setDraft('')
+      agent.submit(value, language)
+    },
+    [agent, draft, language, voice],
+  )
+
+  const toggleMic = useCallback(() => {
+    if (voice.state === 'recording') voice.stop()
+    else void voice.start()
+  }, [voice])
+
+  const expanded = !collapsed || hovered
+  const micError = voice.error
+
+  const bar = (
+    <ComposerBar
+      value={draft}
+      onChange={setDraft}
+      onSubmit={() => send()}
+      onStop={agent.stop}
+      busy={agent.busy}
+      mic={voice.state}
+      onMicToggle={toggleMic}
+      speakEnabled={spoken.enabled}
+      onSpeakToggle={spoken.toggle}
+      language={language}
+      onLanguageChange={changeLanguage}
+    />
+  )
+
+  if (!mounted) return null
+
+  return (
+    <>
+      {!open ? (
+        <div
+          className="pointer-events-none fixed inset-x-0 bottom-4 z-40 mx-auto w-full max-w-2xl px-4"
+          style={{ bottom: 'max(1rem, env(safe-area-inset-bottom))' }}
+          onMouseEnter={() => setHovered(true)}
+          onMouseLeave={() => setHovered(false)}
+        >
+          <AnimatePresence mode="wait" initial={false}>
+            {expanded ? (
+              <motion.div
+                key="full"
+                layout
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: 6 }}
+                transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+                className="pointer-events-auto"
+              >
+                {micError ? (
+                  <p role="alert" className="mb-2 rounded-lg bg-brand-red px-3 py-1.5 text-[12px] text-white">
+                    {micError}
+                  </p>
+                ) : null}
+                {bar}
+              </motion.div>
+            ) : (
+              <motion.button
+                key="pill"
+                type="button"
+                layout
+                onClick={() => setHovered(true)}
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: 4 }}
+                transition={SPRING}
+                className="pointer-events-auto mx-auto flex h-10 items-center gap-2 rounded-full border border-border bg-card px-4 text-[13px] text-card-foreground shadow-lg shadow-black/5 transition-colors hover:border-brand-red dark:shadow-black/40"
+              >
+                <Sparkles className="h-4 w-4 text-brand-red" />
+                Ask the assistant
+              </motion.button>
+            )}
+          </AnimatePresence>
+        </div>
+      ) : null}
+
+      {createPortal(
+        <AnimatePresence>
+          {open ? (
+            <AgentWorkspace
+              state={agent.state}
+              chats={agent.chats}
+              chatId={agent.chatId}
+              busy={agent.busy}
+              error={agent.error || micError}
+              draft={draft}
+              language={language}
+              mic={voice.state}
+              speakEnabled={spoken.enabled}
+              speaking={spoken.speaking}
+              onDraftChange={setDraft}
+              onSubmit={() => send()}
+              onSendText={text => send(text)}
+              onStop={agent.stop}
+              onMicToggle={toggleMic}
+              onSpeakToggle={spoken.toggle}
+              onLanguageChange={changeLanguage}
+              onSpeak={text => void spoken.speak(text, language)}
+              onStopSpeaking={spoken.stop}
+              onDecide={agent.resolveConfirm}
+              onNewChat={agent.newChat}
+              onOpenChat={id => void agent.openChat(id)}
+              onDeleteChat={id => void agent.removeChat(id)}
+              onClose={() => {
+                spoken.stop()
+                if (voice.state === 'recording') voice.stop()
+                setOpen(false)
+              }}
+            />
+          ) : null}
+        </AnimatePresence>,
+        document.body,
+      )}
+    </>
+  )
+}

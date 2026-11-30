@@ -6,7 +6,6 @@ import { usePathname } from 'next/navigation'
 import { useTheme } from 'next-themes'
 import { motion, AnimatePresence } from 'motion/react'
 import { Home, Users, Award, Receipt, UserPlus, MessageCircle, Sun, Moon, BarChart3, Target, Monitor, Settings, GraduationCap, MoreHorizontal, ChevronDown, Search } from 'lucide-react'
-import { AssistantLauncher } from './assistant/assistant-panel'
 import { useQuery } from '@tanstack/react-query'
 import {
   DropdownMenu,
@@ -233,7 +232,6 @@ export function Navbar() {
               </span>
               <kbd className="platform-search-shortcut">⌘ K</kbd>
             </button>
-            <AssistantLauncher />
             <ThemeToggle />
             <InboxAttentionBell />
             <NotificationBell />
