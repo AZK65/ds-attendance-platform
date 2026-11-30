@@ -66,6 +66,25 @@ COPY patches ./patches
 # Install dependencies (ci for clean, reproducible installs)
 RUN npm ci
 
+# Download puppeteer's matched browser binaries into the image cache. Runtime
+# uses these (executablePath is unset), so a broken/updated system Chromium
+# can't affect us. We install chrome-headless-shell because the client launches
+# in `headless: 'shell'` mode: full Chrome's new-headless spawns a separate
+# child target that fails to attach in this locked-down container
+# ("Target.setAutoAttach: Target closed"); chrome-headless-shell is a single
+# purpose-built headless binary that avoids that failure mode. Chrome is still
+# installed as a fallback.
+#
+# This sits directly after `npm ci`, BEFORE the source is copied in, on
+# purpose. Which browsers get downloaded depends only on the puppeteer version
+# in package-lock.json and on PUPPETEER_CACHE_DIR above — nothing in the app's
+# source. Placed after `COPY . .` (where it used to be) it re-downloaded both
+# browsers on every deploy, because any source change invalidated the layer.
+# Here Docker reuses it until the lockfile changes. .dockerignore keeps a local
+# .cache out of the build context, so the later COPY cannot overwrite it.
+RUN npx puppeteer browsers install chrome-headless-shell && \
+    npx puppeteer browsers install chrome
+
 # Copy prisma schema and generate client
 COPY prisma ./prisma/
 RUN npx prisma generate
@@ -76,16 +95,11 @@ COPY . .
 # Ensure node_modules matches current package.json (removes stale packages from cache)
 RUN npm prune
 
-# Download puppeteer's matched browser binaries into the image cache. Runtime
-# uses these (executablePath is unset), so a broken/updated system Chromium
-# can't affect us. We install chrome-headless-shell because the client launches
-# in `headless: 'shell'` mode: full Chrome's new-headless spawns a separate
-# child target that fails to attach in this locked-down container
-# ("Target.setAutoAttach: Target closed"); chrome-headless-shell is a single
-# purpose-built headless binary that avoids that failure mode. Chrome is still
-# installed as a fallback.
-RUN npx puppeteer browsers install chrome-headless-shell && \
-    npx puppeteer browsers install chrome
+# Fail the build here if the browsers installed above did not make it into
+# the image. A failed build leaves the running container untouched; an image
+# without Chrome would start and then be unable to open WhatsApp.
+RUN test -n "$(find /app/.cache/puppeteer -type f -name chrome-headless-shell | head -n 1)" && \
+    test -n "$(find /app/.cache/puppeteer -type f -name chrome | head -n 1)"
 
 # Build args for NEXT_PUBLIC_ env vars (inlined at build time)
 ARG NEXT_PUBLIC_GOOGLE_MAPS_KEY
