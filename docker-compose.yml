@@ -61,7 +61,7 @@ services:
       - BOT_ENABLED=${BOT_ENABLED:-true}
       - BOT_MODEL=${BOT_MODEL:-}
       # Staff assistant. Uses OPENROUTER_API_KEY. Optional model id;
-      # when empty, the app defaults to x-ai/grok-4.7.
+      # when empty, the app defaults to anthropic/claude-haiku-5.5.
       - ASSISTANT_MODEL=${ASSISTANT_MODEL:-}
       # Staff assistant speech, also on OPENROUTER_API_KEY. All optional —
       # defaults are elevenlabs/scribe-v2 in, elevenlabs/eleven-flash-v2.5

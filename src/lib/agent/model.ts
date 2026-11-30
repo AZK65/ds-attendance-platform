@@ -1,13 +1,18 @@
 // The backend seam. Every LLM call in the agent goes through chat() below, so
 // swapping provider or model touches this file only.
 //
-// Default model is x-ai/grok-4.7 via OpenRouter — the same slug the previous
-// assistant used (src/lib/assistant/phrase.ts), kept so this is a redesign of
-// what was there, not a provider change. Override with ASSISTANT_MODEL.
+// Default model is anthropic/claude-haiku-5.5 via OpenRouter. The agent's work
+// is choosing the right tool and writing a couple of lines, on a prompt that
+// re-sends ~7K tokens of instructions and tool definitions every step — a
+// small, fast model's job. It replaced x-ai/grok-4.7, which costs about twenty
+// times more per input token. Both read images and PDFs.
+//
+// To go back, or try another, set ASSISTANT_MODEL (e.g. x-ai/grok-4.7,
+// openai/gpt-5.6-luna). No code change needed.
 
 import type { LlmMessage, OpenRouterToolCall } from './types'
 
-export const DEFAULT_AGENT_MODEL = 'x-ai/grok-4.7'
+export const DEFAULT_AGENT_MODEL = 'anthropic/claude-haiku-5.5'
 
 const ENDPOINT = 'https://openrouter.ai/api/v1/chat/completions'
 
@@ -17,6 +22,14 @@ export function agentModel(): string {
   // than sending garbage to OpenRouter on every turn.
   if (!/^[a-zA-Z0-9._:/-]{1,80}$/.test(raw)) return DEFAULT_AGENT_MODEL
   return raw
+}
+
+/**
+ * Sampling settings a model accepts. OpenRouter lists no `temperature` for the
+ * current Anthropic and OpenAI models, so it is only sent where it is taken.
+ */
+export function samplingFor(model: string): { temperature?: number } {
+  return /^(anthropic|openai)\//.test(model) ? {} : { temperature: 0.2 }
 }
 
 export function openRouterKey(): string | null {
@@ -57,17 +70,18 @@ export async function chat(
 ): Promise<AssistantReply> {
   const key = openRouterKey()
   if (!key) throw new Error('OPENROUTER_API_KEY is not set')
+  const model = agentModel()
 
   const response = await fetch(ENDPOINT, {
     method: 'POST',
     headers: headers(key),
     signal,
     body: JSON.stringify({
-      model: agentModel(),
+      model,
       messages,
       tools,
       tool_choice: 'auto',
-      temperature: 0.2,
+      ...samplingFor(model),
       max_tokens: 1500,
     }),
   })

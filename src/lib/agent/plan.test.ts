@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { compactHistory, OLD_RESULT_CHARS } from './history'
+import { agentModel, DEFAULT_AGENT_MODEL, samplingFor } from './model'
 import { normalisePlan } from './plan'
 import { toTranscript } from './transcript'
 import type { AgentStep, LlmMessage } from './types'
@@ -59,4 +60,25 @@ test('long results from finished turns are shortened, everything else is left al
   assert.equal(compact[3].content, '{"count":1}')
   // The stored history is not modified in place.
   assert.equal(messages[2].content, long)
+})
+
+test('the model can be switched with one setting, and a bad value falls back', () => {
+  const before = process.env.ASSISTANT_MODEL
+  try {
+    delete process.env.ASSISTANT_MODEL
+    assert.equal(agentModel(), DEFAULT_AGENT_MODEL)
+    process.env.ASSISTANT_MODEL = 'x-ai/grok-4.7'
+    assert.equal(agentModel(), 'x-ai/grok-4.7')
+    process.env.ASSISTANT_MODEL = 'not a model id!'
+    assert.equal(agentModel(), DEFAULT_AGENT_MODEL)
+  } finally {
+    if (before === undefined) delete process.env.ASSISTANT_MODEL
+    else process.env.ASSISTANT_MODEL = before
+  }
+})
+
+test('temperature is only sent to models that take it', () => {
+  assert.deepEqual(samplingFor('anthropic/claude-haiku-5.5'), {})
+  assert.deepEqual(samplingFor('openai/gpt-5.6-luna'), {})
+  assert.deepEqual(samplingFor('x-ai/grok-4.7'), { temperature: 0.2 })
 })
