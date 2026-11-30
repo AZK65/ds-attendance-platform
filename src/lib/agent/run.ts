@@ -302,7 +302,7 @@ export async function runAgent(
       const now = Date.now()
       if (now - lastSent < 50) return
       const visible = visibleWhileStreaming(soFar)
-      if (!visible) return
+      if (!visible.trim()) return
       lastSent = now
       shown = true
       cb.onAnswerText(answerId, visible)

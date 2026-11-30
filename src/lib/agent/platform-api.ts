@@ -13,6 +13,7 @@
 // still gated correctly before anyone regenerates the docs: an unknown
 // non-GET is a write, and writes always stop.
 
+import { nameFromDisposition, saveAgentFile } from './files'
 import { PLATFORM_CATALOG, type CatalogEntry } from './platform-catalog.generated'
 
 export type Tier = 'read' | 'write' | 'blocked'
@@ -431,16 +432,18 @@ export async function callPlatform(
     return { text: text.length > MAX_RESULT_CHARS ? `${text.slice(0, MAX_RESULT_CHARS)}… [truncated]` : text }
   }
 
-  // A PDF, image or other file. The model cannot read the bytes; give the
-  // staff member a link they can open in their own (signed-in) browser.
-  const size = Number(response.headers.get('content-length')) || (await response.arrayBuffer()).byteLength
-  const link = `${url.pathname}${url.search}`
+  // A PDF, image or other file. The model cannot read the bytes, and a file
+  // made by a POST has no address of its own — so it is kept, and the staff
+  // member gets a card that opens it.
+  const bytes = new Uint8Array(await response.arrayBuffer())
+  const fallbackName = url.pathname.split('/').filter(Boolean).slice(1).join('-') || 'file'
+  const saved = await saveAgentFile(
+    bytes,
+    nameFromDisposition(response.headers.get('content-disposition')) || fallbackName,
+    type || 'application/octet-stream',
+  )
   return {
-    file: true,
-    contentType: type || 'application/octet-stream',
-    sizeBytes: size,
-    ...(request.method === 'GET'
-      ? { open: link, note: `A file was produced. Give the staff member this link to open it: [open the file](${link})` }
-      : { note: 'A file was produced, but it came from a request with a body, so there is no link to it. Tell the staff member which page of the platform downloads it.' }),
+    file: saved,
+    note: 'The file is ready and is shown to the staff member as a card they can open or download. Say it is ready in a few words. Do not send them to another page for it, and do not paste the link.',
   }
 }

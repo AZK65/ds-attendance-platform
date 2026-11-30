@@ -144,7 +144,8 @@ export function useAgentRun() {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           signal: controller.signal,
-          body: JSON.stringify({ ...body, chatId: chatIdRef.current }),
+          // `stream` tells the server this page can draw an answer as it arrives.
+          body: JSON.stringify({ ...body, chatId: chatIdRef.current, stream: true }),
         })
 
         if (!response.ok) {

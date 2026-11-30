@@ -23,6 +23,7 @@ export const PLATFORM_CATALOG: CatalogEntry[] = [
       "text",
       "approve",
       "language",
+      "stream",
       "turnId",
       "attachments",
       "chatId"
@@ -45,6 +46,14 @@ export const PLATFORM_CATALOG: CatalogEntry[] = [
     "path": "/api/agent/chats/[chatId]"
   },
   {
+    "method": "GET",
+    "path": "/api/agent/files/[id]",
+    "doc": "A file the agent produced. Staff only, like the rest of the agent. */",
+    "query": [
+      "download"
+    ]
+  },
+  {
     "method": "POST",
     "path": "/api/agent/voice/speak",
     "doc": "Text → mp3. Returns 204 rather than an error when speech is unavailable: the caller then just leaves the answer on screen, which is the old behaviour when a browser had no Urdu voice.",
@@ -56,10 +65,11 @@ export const PLATFORM_CATALOG: CatalogEntry[] = [
   {
     "method": "POST",
     "path": "/api/agent/voice/transcribe",
-    "doc": "Microphone → text. The recording goes out to OpenRouter from the server, so the API key never reaches the browser. No language is pinned: the provider detects it. That is what lets one mic button handle English, French, Urdu and Arabic.",
+    "doc": "Microphone → text. The recording goes out to OpenRouter from the server, so the API key never reaches the browser. `language` is only sent when staff pinned one. Left out, the provider detects it — and Urdu that comes back in Hindi script is put right.",
     "form": [
       "audio",
-      "filename"
+      "filename",
+      "language"
     ]
   },
   {

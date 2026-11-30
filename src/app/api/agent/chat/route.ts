@@ -101,6 +101,7 @@ export async function POST(request: NextRequest) {
   const approveToken = typeof approveRaw?.token === 'string' ? approveRaw.token : ''
   const approveDecision = approveRaw?.decision === 'rejected' ? 'rejected' : 'approved'
   const language = isAgentLanguage(body.language) ? body.language : undefined
+  const wantsStream = body.stream === true
   // The client names the turn so its optimistic "Thinking" pill and the
   // server's are the same step, not two.
   const turnId = typeof body.turnId === 'string' && /^[a-z0-9-]{1,40}$/i.test(body.turnId) ? body.turnId : String(Date.now())
@@ -223,11 +224,14 @@ export async function POST(request: NextRequest) {
           send({ type: 'step', step })
         },
         // Shown as it is written, but only the finished answer is kept.
+        // Only to a page that said it understands them. A tab left open across
+        // a deploy is still running the previous script; sent these, it drew
+        // every half-written sentence as a finished answer and kept it.
         onAnswerText: (id, soFar) => {
-          send({ type: 'step', step: { id, kind: 'answer', markdown: soFar, streaming: true } })
+          if (wantsStream) send({ type: 'step', step: { id, kind: 'answer', markdown: soFar, streaming: true } })
         },
         onAnswerDropped: id => {
-          send({ type: 'step-remove', id })
+          if (wantsStream) send({ type: 'step-remove', id })
         },
         onAnswer: (id, markdown, suggestions) => {
           markThinkingDone()
