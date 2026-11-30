@@ -25,6 +25,7 @@ import {
 import { listTheorySessions } from '@/lib/theory-progress'
 import { getWhatsAppState } from '@/lib/whatsapp/client'
 import { lookupStudents, listAssistantGroups } from '@/lib/assistant/lookup'
+import { countStudentsByDateRange, monthlyBreakdown } from '@/lib/external-db'
 import { certificateStudentMatches } from '@/lib/assistant/certificate-safety'
 import { POST as saveStudent } from '@/app/api/students/route'
 import { POST as nextCertificateNumber } from '@/app/api/certificate/next-number/route'
@@ -94,6 +95,33 @@ function num(value: unknown): number | null {
 
 function strList(value: unknown): string[] {
   return Array.isArray(value) ? value.map(entry => str(entry)).filter(Boolean) : []
+}
+
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
+
+/**
+ * Turns an optional since/until pair into a half-open [start, end) range.
+ * `until` is exclusive so "this month" does not silently drop today's rows.
+ * Returns null when neither bound is usable, meaning "all time".
+ */
+function dateRange(
+  since: unknown,
+  until: unknown,
+): { start: Date; end: Date; sinceLabel: string; untilLabel: string } | null {
+  const from = str(since)
+  const to = str(until)
+  if (!ISO_DATE.test(from) && !ISO_DATE.test(to)) return null
+
+  const start = ISO_DATE.test(from) ? new Date(`${from}T00:00:00`) : new Date(0)
+  const end = ISO_DATE.test(to) ? new Date(`${to}T00:00:00`) : new Date(Date.now() + 86_400_000)
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end <= start) return null
+
+  return {
+    start,
+    end,
+    sinceLabel: start.toISOString().slice(0, 10),
+    untilLabel: end.toISOString().slice(0, 10),
+  }
 }
 
 function vehicle(value: unknown): 'car' | 'truck' {
@@ -239,7 +267,7 @@ const businessSummary: AgentTool = {
     function: {
       name: 'get_business_summary',
       description:
-        'Aggregate business figures. Ask only for the domains you need — each one is a separate database read. Amounts are CAD. Deleted invoices are always excluded.',
+        'Aggregate business figures. Ask only for the domains you need — each one is a separate database read. Amounts are CAD. Deleted invoices are always excluded. Pass since/until to limit the invoice figures to a period; without them the invoice numbers are all-time, so say so rather than calling them recent.',
       parameters: {
         type: 'object',
         properties: {
@@ -248,6 +276,8 @@ const businessSummary: AgentTool = {
             description: 'Which figures to pull.',
             items: { type: 'string', enum: ['invoices', 'groups', 'certificates', 'attendance', 'messages', 'pricing'] },
           },
+          since: { type: 'string', description: 'Inclusive start date, YYYY-MM-DD. Applies to the invoice figures only.' },
+          until: { type: 'string', description: 'Exclusive end date, YYYY-MM-DD. Applies to the invoice figures only.' },
         },
         required: ['domains'],
         additionalProperties: false,
@@ -257,21 +287,34 @@ const businessSummary: AgentTool = {
   run: async args => {
     const domains = new Set(strList(args.domains))
     const out: Record<string, unknown> = {}
+    const period = dateRange(args.since, args.until)
 
     if (domains.has('invoices')) {
-      const [total, paid, unpaid, paidSum, unpaidSum] = await Promise.all([
-        prisma.invoice.count({ where: activeInvoiceWhere }),
-        prisma.invoice.count({ where: { ...activeInvoiceWhere, paymentStatus: 'paid' } }),
-        prisma.invoice.count({ where: { ...activeInvoiceWhere, paymentStatus: 'unpaid' } }),
-        prisma.invoice.aggregate({ where: { ...activeInvoiceWhere, paymentStatus: 'paid' }, _sum: { total: true } }),
-        prisma.invoice.aggregate({ where: { ...activeInvoiceWhere, paymentStatus: 'unpaid' }, _sum: { total: true } }),
+      const where = {
+        ...activeInvoiceWhere,
+        ...(period ? { createdAt: { gte: period.start, lt: period.end } } : {}),
+      }
+      // Grouped rather than two hard-coded counts: paymentStatus is also
+      // 'refunded', and counting only paid + unpaid silently drops those and
+      // makes "nothing outstanding" look true when it is just unmeasured.
+      const [byStatus, overall] = await Promise.all([
+        prisma.invoice.groupBy({ by: ['paymentStatus'], where, _count: true, _sum: { total: true } }),
+        prisma.invoice.aggregate({ where, _count: true, _sum: { total: true } }),
       ])
+      const statuses = Object.fromEntries(
+        byStatus.map(row => [
+          row.paymentStatus,
+          { count: row._count, totalCad: row._sum.total ?? 0 },
+        ]),
+      )
       out.invoices = {
-        total,
-        paid,
-        unpaid,
-        collectedCad: paidSum._sum.total ?? 0,
-        outstandingCad: unpaidSum._sum.total ?? 0,
+        period: period ? { since: period.sinceLabel, until: period.untilLabel } : 'all time',
+        total: overall._count,
+        totalValueCad: overall._sum.total ?? 0,
+        byStatus: statuses,
+        collectedCad: statuses.paid?.totalCad ?? 0,
+        outstandingCad: statuses.unpaid?.totalCad ?? 0,
+        refundedCad: statuses.refunded?.totalCad ?? 0,
       }
     }
 
@@ -321,6 +364,84 @@ const businessSummary: AgentTool = {
     }
 
     return out
+  },
+}
+
+const registrations: AgentTool = {
+  name: 'get_registrations',
+  icon: 'user',
+  summary: args => {
+    const period = dateRange(args.since, args.until)
+    return period ? `Counted registrations ${period.sinceLabel} to ${period.untilLabel}` : 'Counted registrations'
+  },
+  schema: {
+    type: 'function',
+    function: {
+      name: 'get_registrations',
+      description:
+        'How many students registered in a period. Covers two different things, so read both before answering: the school roster (a student record created in the school database — this is what "registrations" normally means) and the online sign-up funnel from the public form, which has people who started but never finished. Always pass a date range; work the dates out yourself from the current Montreal date in your instructions, and say which range you used.',
+      parameters: {
+        type: 'object',
+        properties: {
+          since: { type: 'string', description: 'Inclusive start date, YYYY-MM-DD.' },
+          until: { type: 'string', description: 'Exclusive end date, YYYY-MM-DD. Use tomorrow to include today.' },
+          monthly: { type: 'boolean', description: 'Also break the roster count down by month. Use for trends over several months.' },
+        },
+        required: ['since', 'until'],
+        additionalProperties: false,
+      },
+    },
+  },
+  run: async args => {
+    const period = dateRange(args.since, args.until)
+    if (!period) throw new Error('Give a valid since and until as YYYY-MM-DD, with until after since.')
+    const since = period.sinceLabel
+    const until = period.untilLabel
+
+    // The school roster lives in MySQL behind an SSH tunnel in dev, so it can
+    // be unreachable while the rest of the app is fine. Degrade to a stated
+    // null rather than failing the whole answer.
+    const roster = await countStudentsByDateRange(since, until)
+      .then(rows => {
+        const row = rows[0] as { total?: number; earliest?: unknown; latest?: unknown } | undefined
+        return {
+          count: Number(row?.total ?? 0),
+          earliest: row?.earliest ? String(row.earliest) : null,
+          latest: row?.latest ? String(row.latest) : null,
+        }
+      })
+      .catch(() => null)
+
+    const months = args.monthly === true
+      ? await monthlyBreakdown(since, until)
+          .then(rows => rows.map(row => ({ month: String(row.month), count: Number(row.count) })))
+          .catch(() => null)
+      : undefined
+
+    const funnel = await prisma.studentRegistration
+      .groupBy({
+        by: ['status'],
+        where: { createdAt: { gte: period.start, lt: period.end } },
+        _count: true,
+      })
+      .then(rows => Object.fromEntries(rows.map(row => [row.status, row._count])))
+      .catch(() => null)
+
+    return {
+      period: { since, until },
+      schoolRoster:
+        roster === null
+          ? { unavailable: 'The school database could not be reached, so the roster count is unknown.' }
+          : roster,
+      ...(months !== undefined ? { byMonth: months } : {}),
+      onlineSignUps:
+        funnel === null
+          ? { unavailable: 'The sign-up table could not be read.' }
+          : {
+              byStatus: funnel,
+              note: 'draft = started the public form and never finished. confirmed/submitted are completed sign-ups.',
+            },
+    }
   },
 }
 
@@ -996,6 +1117,7 @@ export const AGENT_TOOLS: Record<string, AgentTool> = Object.fromEntries(
     groupSchedule,
     studentDetail,
     businessSummary,
+    registrations,
     previewSchedule,
     renderDashboard,
     createGroup,
