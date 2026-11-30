@@ -6,6 +6,7 @@ import { usePathname } from 'next/navigation'
 import { useTheme } from 'next-themes'
 import { motion, AnimatePresence } from 'motion/react'
 import { Home, Users, Award, Receipt, UserPlus, MessageCircle, Sun, Moon, BarChart3, Target, Monitor, Settings, GraduationCap, MoreHorizontal, ChevronDown, Search } from 'lucide-react'
+import { AssistantLauncher } from './assistant/assistant-panel'
 import { useQuery } from '@tanstack/react-query'
 import {
   DropdownMenu,
@@ -30,7 +31,6 @@ const PRIMARY_ITEMS = [
 ]
 
 // Tabs tucked under the "More" dropdown to keep the bar uncrowded.
-// (Home already opens /scheduling, so there's no separate Scheduling tab.)
 const MORE_ITEMS = [
   { href: '/leads', label: 'Leads', icon: Target },
   { href: '/kiosks', label: 'Kiosks', icon: Monitor },
@@ -233,6 +233,7 @@ export function Navbar() {
               </span>
               <kbd className="platform-search-shortcut">⌘ K</kbd>
             </button>
+            <AssistantLauncher />
             <ThemeToggle />
             <InboxAttentionBell />
             <NotificationBell />
