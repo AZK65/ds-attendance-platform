@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
-import { callPlatform, classifyRequest, referencesAttachment, sanitiseResult, guideForArea, AREAS } from './platform-api'
+import { callPlatform, classifyRequest, referencesAttachment, sanitiseResult, guideForArea, searchCatalog, AREAS } from './platform-api'
 import { PLATFORM_CATALOG } from './platform-catalog.generated'
 
 // classifyRequest is the safety boundary for the agent's access to the whole
@@ -143,4 +143,22 @@ test('a reference to a file that is not attached fails clearly instead of sendin
     callPlatform({ method: 'POST', path: '/api/ocr', body: { licenceImage: '$attachment:0' } }, { cookie: '', attachments: [] }),
     /no attachment number 0/,
   )
+})
+
+test('search matches word by word, the way staff phrase things', () => {
+  const paths = (term: string) => searchCatalog(term).map(entry => `${entry.method} ${entry.path}`)
+
+  // The phrase appears nowhere verbatim; each word has to be matched on its own.
+  assert.ok(paths('send message').includes('POST /api/inbox/chats/[chatId]/messages'))
+  assert.ok(paths('direct').includes('POST /api/inbox/chats/[chatId]/messages'))
+  assert.equal(paths('refund')[0], 'POST /api/invoice/refund')
+  assert.equal(paths('licence photo')[0].startsWith('POST /api/'), true)
+  assert.ok(paths('licence photo').includes('POST /api/ocr'))
+  assert.ok(paths('leads').includes('GET /api/leads'))
+})
+
+test('search gives back a short list, and nothing for noise', () => {
+  assert.ok(searchCatalog('message').length <= 12)
+  assert.deepEqual(searchCatalog('the of to'), [])
+  assert.deepEqual(searchCatalog('zzzqqq'), [])
 })

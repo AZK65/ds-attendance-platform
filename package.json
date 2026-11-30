@@ -23,7 +23,7 @@
     "test:class5-reminder": "tsx --test src/lib/class5-payment-reminder.test.ts",
     "test:car-class-gap": "tsx --test src/lib/car-class-gap.test.ts",
     "test:assistant": "tsx --test src/lib/assistant/certificate-safety.test.ts",
-    "test:agent": "tsx --test src/lib/agent/platform-api.test.ts src/lib/student-progress.test.ts",
+    "test:agent": "tsx --test src/lib/agent/platform-api.test.ts src/lib/agent/transcript.test.ts src/lib/agent/plan.test.ts src/lib/student-progress.test.ts",
     "agent:catalog": "node scripts/build-agent-catalog.mjs",
     "test:truck-reminders": "tsx --test src/lib/truck-reminders.test.ts",
     "test:class5-reminder-email": "tsx --test src/lib/class5-payment-reminder-email.test.ts",

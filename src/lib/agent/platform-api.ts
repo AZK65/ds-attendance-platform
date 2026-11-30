@@ -160,17 +160,95 @@ export function guideForArea(area: string): GuideEntry[] {
   })
 }
 
-export function searchCatalog(term: string): GuideEntry[] {
-  const needle = term.toLowerCase()
-  return PLATFORM_CATALOG.filter(entry =>
-    `${entry.path} ${entry.doc || ''} ${(entry.body || []).join(' ')}`.toLowerCase().includes(needle),
-  )
-    .slice(0, 25)
-    .map(entry => {
-      const { tier, reason, warnings } = classifyRequest(entry.method, entry.path)
-      const note = tier === 'blocked' ? reason : warnings.join(' ')
-      return { ...entry, tier, ...(note ? { note } : {}) }
+// Words that say nothing about which operation is wanted.
+const SEARCH_NOISE = new Set([
+  'a', 'an', 'the', 'to', 'of', 'for', 'and', 'or', 'on', 'in', 'with', 'by', 'from', 'how', 'do', 'i', 'can', 'my',
+  'all', 'new', 'get', 'api',
+])
+
+// How staff say a thing against how the routes spell it. Small on purpose:
+// the search already matches on paths, docs, field names and area blurbs.
+const SEARCH_ALIASES: Record<string, string[]> = {
+  dm: ['inbox', 'message'],
+  direct: ['inbox', 'message'],
+  private: ['inbox', 'message'],
+  text: ['message'],
+  reply: ['inbox', 'message'],
+  chat: ['inbox', 'chats'],
+  conversation: ['inbox', 'chats'],
+  bill: ['invoice'],
+  receipt: ['invoice'],
+  paid: ['payment'],
+  pay: ['payment'],
+  owing: ['balance'],
+  owes: ['balance'],
+  licence: ['ocr', 'licence'],
+  license: ['ocr', 'licence'],
+  scan: ['ocr'],
+  signup: ['registrations', 'register'],
+  enrolment: ['registrations', 'enroll'],
+  enrollment: ['registrations', 'enroll'],
+  calendar: ['scheduling'],
+  booking: ['scheduling'],
+  teacher: ['instructors', 'teacher'],
+  instructor: ['instructors', 'teacher'],
+  price: ['pricing'],
+  course: ['lms'],
+  ipad: ['kiosk'],
+}
+
+function searchTokens(term: string): string[][] {
+  return term
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(word => word.length > 1 && !SEARCH_NOISE.has(word))
+    .map(word => {
+      // "messages" should find "message", "invoices" "invoice".
+      const stem = word.length > 3 && word.endsWith('s') ? word.slice(0, -1) : word
+      return Array.from(new Set([stem, ...(SEARCH_ALIASES[word] || SEARCH_ALIASES[stem] || [])]))
     })
+}
+
+/**
+ * Finds operations by what a person would call them. Every word is matched on
+ * its own (so "send message" finds the inbox route whose path says "messages"
+ * and whose body field is "message"), scored by where it hit, and the best
+ * dozen come back — enough to act on from one call.
+ */
+export function searchCatalog(term: string): GuideEntry[] {
+  const tokens = searchTokens(term)
+  if (tokens.length === 0) return []
+
+  const scored = PLATFORM_CATALOG.map(entry => {
+    const path = entry.path.toLowerCase()
+    const fields = [...(entry.body || []), ...(entry.query || []), ...(entry.form || [])].join(' ').toLowerCase()
+    const doc = (entry.doc || '').toLowerCase()
+    const about = (AREAS[areaOf(entry.path)] || '').toLowerCase()
+
+    let score = 0
+    let matched = 0
+    for (const variants of tokens) {
+      let best = 0
+      for (const word of variants) {
+        if (path.includes(word)) best = Math.max(best, 4)
+        else if (fields.includes(word)) best = Math.max(best, 3)
+        else if (doc.includes(word)) best = Math.max(best, 2)
+        else if (about.includes(word)) best = Math.max(best, 1)
+      }
+      if (best > 0) matched += 1
+      score += best
+    }
+    // An operation that answers every word beats one that nails a single word.
+    return { entry, score: matched === tokens.length ? score + 10 : score }
+  })
+    .filter(item => item.score > 0)
+    .sort((a, b) => b.score - a.score)
+
+  return scored.slice(0, 12).map(({ entry }) => {
+    const { tier, reason, warnings } = classifyRequest(entry.method, entry.path)
+    const note = tier === 'blocked' ? reason : warnings.join(' ')
+    return { ...entry, tier, ...(note ? { note } : {}) }
+  })
 }
 
 export function areaSummary(): { area: string; about: string; operations: number }[] {

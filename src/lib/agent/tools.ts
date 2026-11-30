@@ -23,7 +23,7 @@ import {
   type TheoryDay,
 } from '@/lib/theory-hours'
 import { listTheorySessions } from '@/lib/theory-progress'
-import { getWhatsAppState } from '@/lib/whatsapp/client'
+import { checkWhatsAppNumber, getWhatsAppState, sendPrivateMessage, sendToRawChatId } from '@/lib/whatsapp/client'
 import { lookupStudents, listAssistantGroups } from '@/lib/assistant/lookup'
 import { countStudentsByDateRange, monthlyBreakdown } from '@/lib/external-db'
 import { computeStudentProgress, TOTAL_MODULES, TOTAL_SORTIES } from '@/lib/student-progress'
@@ -48,6 +48,7 @@ import {
   type GatewayRequest,
   type HttpMethod,
 } from './platform-api'
+import { normalisePlan, TASK_STATUSES } from './plan'
 import type { ConfirmRequest } from './types'
 
 // ── plumbing ────────────────────────────────────────────────────
@@ -912,6 +913,94 @@ const messageGroup: AgentTool = {
   },
 }
 
+/** "5141234567" → "(514) 123-4567"; anything else is shown as typed. */
+function prettyPhone(phone: string): string {
+  const digits = phone.replace(/\D/g, '')
+  const local = digits.length === 11 && digits.startsWith('1') ? digits.slice(1) : digits
+  return local.length === 10 ? `(${local.slice(0, 3)}) ${local.slice(3, 6)}-${local.slice(6)}` : phone
+}
+
+const messagePerson: AgentTool = {
+  name: 'send_whatsapp_message',
+  icon: 'message',
+  summary: args => `Messaged ${str(args.name) || prettyPhone(str(args.phone))} on WhatsApp`,
+  schema: {
+    type: 'function',
+    function: {
+      name: 'send_whatsapp_message',
+      description:
+        'Send a WhatsApp message to ONE person — a student, a parent, a lead, a teacher — from the school’s number. This is the tool for "message him", "text her", "tell Ahmed that…". Take the phone from a real record (find_students or a previous result), never from memory. It checks the number is on WhatsApp for you, so do not look anything else up first. For a whole class group use send_group_message instead. It cannot be unsent.',
+      parameters: {
+        type: 'object',
+        properties: {
+          phone: { type: 'string', description: 'The person’s phone number, as it appears on their record.' },
+          name: { type: 'string', description: 'Who this is, for the approval card and the message log.' },
+          message: { type: 'string', description: 'The exact text to send, in the language that person uses.' },
+        },
+        required: ['phone', 'message'],
+        additionalProperties: false,
+      },
+    },
+  },
+  confirm: async args => {
+    const phone = str(args.phone)
+    const message = str(args.message)
+    if (phone.replace(/\D/g, '').length < 10) throw new Error('That is not a full phone number. Find the person with find_students first.')
+    if (!message) throw new Error('There is no message text to send.')
+    if (!getWhatsAppState().isConnected) {
+      throw new Error('WhatsApp is not connected right now, so nothing can be sent. Staff reconnect it on the WhatsApp page.')
+    }
+
+    const warnings = ['A WhatsApp message cannot be unsent once it is delivered.']
+    try {
+      const check = await checkWhatsAppNumber(phone)
+      if (!check.registered) throw new Error(`${prettyPhone(phone)} is not on WhatsApp, so this cannot be delivered.`)
+    } catch (error) {
+      if (error instanceof Error && error.message.includes('is not on WhatsApp')) throw error
+      warnings.unshift('Could not confirm this number is on WhatsApp — the send may fail.')
+    }
+
+    const name = str(args.name)
+    return {
+      title: `Message ${name || prettyPhone(phone)} on WhatsApp`,
+      preview: [`To: ${name ? `${name} · ` : ''}${prettyPhone(phone)}`, `"${message}"`],
+      warnings,
+      confirmLabel: 'Send it',
+    } satisfies Omit<ConfirmRequest, 'token'>
+  },
+  run: async args => {
+    const phone = str(args.phone)
+    const message = str(args.message)
+
+    // Resolve to WhatsApp's own id for the number, the way the inbox does:
+    // a bare 10-digit number is not a valid chat id, and newer contacts are
+    // addressed by a linked id rather than a phone at all.
+    let jid = ''
+    try {
+      jid = (await checkWhatsAppNumber(phone)).jid || ''
+    } catch {
+      // Fall through to the plain-phone path below.
+    }
+    if (jid && !jid.endsWith('@c.us')) await sendToRawChatId(jid, message)
+    else await sendPrivateMessage(jid ? jid.replace('@c.us', '') : phone, message)
+
+    try {
+      await prisma.messageLog.create({
+        data: {
+          type: 'inbox-dm',
+          to: jid || phone,
+          toName: str(args.name) || phone,
+          message: message.substring(0, 200),
+          status: 'sent',
+        },
+      })
+    } catch {
+      // Logging failure should not turn a delivered message into an error.
+    }
+    return { sent: true, to: str(args.name) || prettyPhone(phone) }
+  },
+}
+
 const addMember: AgentTool = {
   name: 'add_group_member',
   icon: 'user',
@@ -1195,9 +1284,22 @@ function describeFields(value: unknown): string[] {
     })
 }
 
+/** "/api/inbox/chats/abc@c.us/messages" → "Read inbox chats messages". A fallback label only. */
+function plainPath(path: string): string {
+  const words = path
+    .replace(/^\/api\//, '')
+    .split('/')
+    .filter(part => /^[a-z][a-z-]*$/.test(part))
+    .join(' ')
+    .replace(/-/g, ' ')
+  return words ? `Read ${words}` : 'Read from the platform'
+}
+
 const platformGuide: AgentTool = {
   name: 'platform_api_guide',
   icon: 'search',
+  // The agent reading its own manual. Nothing a staff member needs to watch.
+  quiet: true,
   summary: args =>
     str(args.search)
       ? `Searched the platform for "${str(args.search)}"`
@@ -1209,12 +1311,12 @@ const platformGuide: AgentTool = {
     function: {
       name: 'platform_api_guide',
       description:
-        'The map of everything the platform can do. Call with no arguments to list the areas. Call with an area to get every operation in it: method, path, what it does, the fields it reads, and whether it is "read" (use platform_read), "write" (use platform_action — a person approves it) or "blocked". Call with search to find operations by keyword across all areas. Always look an operation up here before calling it — do not guess paths or field names.',
+        'The map of everything the platform can do beyond the purpose-built tools. Call with search (one or two plain words, e.g. "refund", "unpaid invoice", "pause bot") to get the dozen best-matching operations across every area — this is normally the only lookup you need. Call with an area to get every operation in that one area. Each operation comes with its method, path, what it does, the fields it reads, and whether it is "read" (use platform_read), "write" (use platform_action — a person approves it) or "blocked". Look an operation up before calling it rather than guessing a path, but look it up once: do not browse several areas or repeat a search with different wording when you already have the operation.',
       parameters: {
         type: 'object',
         properties: {
           area: { type: 'string', description: `One of: ${Object.keys(AREAS).join(', ')}.` },
-          search: { type: 'string', description: 'Keyword to find across every area, e.g. "refund", "signature", "reminder".' },
+          search: { type: 'string', description: 'One or two plain words for what you want to do, e.g. "refund", "signature", "send reminder".' },
         },
         additionalProperties: false,
       },
@@ -1224,7 +1326,9 @@ const platformGuide: AgentTool = {
     const search = str(args.search)
     if (search) {
       const matches = searchCatalog(search)
-      return { search, count: matches.length, operations: matches }
+      return matches.length > 0
+        ? { search, count: matches.length, operations: matches }
+        : { search, count: 0, operations: [], next: 'Nothing matched. Open the closest area instead.', areas: Object.keys(AREAS) }
     }
     const area = str(args.area)
     if (!area || !(area in AREAS)) {
@@ -1246,11 +1350,9 @@ const platformGuide: AgentTool = {
 const platformRead: AgentTool = {
   name: 'platform_read',
   icon: 'search',
-  summary: args => {
-    const request = gatewayRequest(args, 'GET')
-    const entry = describeOperation(request.method, request.path)
-    return entry?.doc ? `${request.method} ${request.path} — ${entry.doc.slice(0, 90)}` : `${request.method} ${request.path}`
-  },
+  // The model says what the read is for; staff see that, not a URL. The
+  // request itself is still one click away inside the card.
+  summary: args => str(args.purpose) || plainPath(gatewayRequest(args, 'GET').path),
   schema: {
     type: 'function',
     function: {
@@ -1260,12 +1362,17 @@ const platformRead: AgentTool = {
       parameters: {
         type: 'object',
         properties: {
+          purpose: {
+            type: 'string',
+            description:
+              'What this read is for, in a few plain words in the staff member’s language, past tense, no paths or ids — e.g. "Read the unpaid invoices", "Checked the WhatsApp connection". Shown to them as the label of this step.',
+          },
           path: { type: 'string', description: 'The route path with real ids filled in, e.g. /api/invoice/list.' },
           method: { type: 'string', enum: ['GET', 'POST'], description: 'GET unless the guide lists the read as a POST.' },
           query: { type: 'object', description: 'Query-string parameters.', additionalProperties: true },
           body: { type: 'object', description: 'JSON body, for read-only POSTs only.', additionalProperties: true },
         },
-        required: ['path'],
+        required: ['purpose', 'path'],
         additionalProperties: false,
       },
     },
@@ -1293,7 +1400,7 @@ const platformAction: AgentTool = {
     function: {
       name: 'platform_action',
       description:
-        'Do anything on the platform that changes something: any operation platform_api_guide marks "write". The staff member is shown the exact request and must approve it before it runs. Prefer a purpose-built tool when one exists (create_group, schedule_group_classes, move_class, send_group_message, add_group_member, create_certificates) — their confirmation cards are clearer. Look the operation up in platform_api_guide first, fill in real ids from earlier reads, and send only fields the guide lists. Use "$attachment:N" as a value to send the N-th attached file (in body for routes that take a data URL, in form for file uploads).',
+        'Do anything on the platform that changes something: any operation platform_api_guide marks "write". The staff member is shown the exact request and must approve it before it runs. Prefer a purpose-built tool when one exists (create_group, schedule_group_classes, move_class, send_group_message, send_whatsapp_message, add_group_member, create_certificates) — their confirmation cards are clearer. Look the operation up in platform_api_guide first, fill in real ids from earlier reads, and send only fields the guide lists. Use "$attachment:N" as a value to send the N-th attached file (in body for routes that take a data URL, in form for file uploads).',
       parameters: {
         type: 'object',
         properties: {
@@ -1341,6 +1448,47 @@ const platformAction: AgentTool = {
   },
 }
 
+// ── the step-by-step card ───────────────────────────────────────
+
+const showSteps: AgentTool = {
+  name: 'show_steps',
+  icon: 'list',
+  quiet: true,
+  isPlan: true,
+  summary: args => `Updated the steps for "${str(args.title)}"`,
+  schema: {
+    type: 'function',
+    function: {
+      name: 'show_steps',
+      description:
+        'Show or update the step-by-step card for a job that takes several steps — setting up a new group, issuing certificates for a class, anything with two or more actions or several details to collect. Staff see one checklist that ticks off as the job moves. Call it at the start with the whole job laid out, and again every time a step finishes or the plan changes — always the full list, same title. Send it in the same turn as your next tool call rather than on its own. Not for a single action or a question.',
+      parameters: {
+        type: 'object',
+        properties: {
+          title: { type: 'string', description: 'The job in a few words, e.g. "New truck group". Keep it identical on every update.' },
+          steps: {
+            type: 'array',
+            description: 'Three to six steps, in order, each a few plain words in the staff member’s language.',
+            items: {
+              type: 'object',
+              properties: {
+                label: { type: 'string', description: 'e.g. "Name and type", "Add the students", "Schedule the classes".' },
+                status: { type: 'string', enum: TASK_STATUSES, description: '"active" for the one step in progress or waiting on the staff member; "done", "todo" or "skipped" for the rest.' },
+                note: { type: 'string', description: 'Optional few words of detail once known, e.g. "Truck · 8 students", "Starts 6 January".' },
+              },
+              required: ['label', 'status'],
+              additionalProperties: false,
+            },
+          },
+        },
+        required: ['title', 'steps'],
+        additionalProperties: false,
+      },
+    },
+  },
+  run: async args => normalisePlan(args),
+}
+
 // ── registry ────────────────────────────────────────────────────
 
 export const AGENT_TOOLS: Record<string, AgentTool> = Object.fromEntries(
@@ -1353,10 +1501,12 @@ export const AGENT_TOOLS: Record<string, AgentTool> = Object.fromEntries(
     registrations,
     previewSchedule,
     renderDashboard,
+    showSteps,
     createGroup,
     scheduleClasses,
     moveClass,
     messageGroup,
+    messagePerson,
     addMember,
     createCertificates,
     platformGuide,

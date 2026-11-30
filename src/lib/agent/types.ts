@@ -41,6 +41,18 @@ export type DashboardSpec = {
   charts?: DashboardChart[]
 }
 
+/**
+ * A job that takes several steps (a new group: details → members → schedule →
+ * announcement). Drawn as one checklist that fills in as the job moves, so
+ * staff can see where they are without reading the whole conversation.
+ */
+export type TaskStepStatus = 'done' | 'active' | 'todo' | 'skipped'
+
+export type TaskPlan = {
+  title: string
+  steps: { label: string; status: TaskStepStatus; note?: string }[]
+}
+
 /** What the transcript remembers about a file — never its bytes. */
 export type AgentAttachment = { name: string; kind: 'image' | 'pdf' }
 
@@ -61,8 +73,11 @@ export type AgentStep =
       duration?: number
       /** Set on write tools that paused for a human yes/no. */
       confirm?: ConfirmRequest
+      /** Housekeeping call: kept on the transcript, not drawn unless it fails. */
+      quiet?: boolean
     }
   | { id: string; kind: 'dashboard'; spec: DashboardSpec }
+  | { id: string; kind: 'plan'; plan: TaskPlan }
   | { id: string; kind: 'answer'; markdown: string; suggestions?: string[] }
 
 export type AgentRunStatus = 'idle' | 'thinking' | 'working' | 'awaiting-confirmation' | 'done' | 'stopped' | 'error'
