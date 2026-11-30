@@ -8,9 +8,10 @@ import { ActionCard } from './action-card'
 import { AgentDashboard } from './agent-dashboard'
 import { AnswerMarkdown } from './answer-markdown'
 import { ConfirmCard } from './confirm-card'
+import { FileCard } from './file-card'
 import { TaskStepsCard } from './task-steps-card'
 import { ToolIcon } from './tool-icon'
-import { toTranscript, type ToolStep } from '@/lib/agent/transcript'
+import { fileOf, toTranscript, type ToolStep } from '@/lib/agent/transcript'
 import { directionOf } from '@/lib/agent/language'
 import type { AgentRunState, AgentStep } from '@/lib/agent/types'
 
@@ -229,6 +230,8 @@ function TranscriptStep({
               <Ban className="h-3.5 w-3.5" />
               You said no{step.confirm?.title ? ` to “${step.confirm.title}”` : ''} — nothing was changed.
             </p>
+          ) : fileOf(step) ? (
+            <FileCard file={fileOf(step)!} label={step.summary} />
           ) : step.confirm ? (
             <ActionCard step={step} />
           ) : (

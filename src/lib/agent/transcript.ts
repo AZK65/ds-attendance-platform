@@ -19,6 +19,26 @@ function isHousekeeping(step: AgentStep): boolean {
   return step.kind === 'tool' && (step.quiet === true || step.name === 'platform_api_guide') && step.status !== 'error'
 }
 
+export type ProducedFile = { name: string; contentType: string; sizeBytes: number; url: string }
+
+/**
+ * The file a step produced, if it produced one. Only a link into this app's
+ * own file store counts, so nothing else can pose as a file card.
+ */
+export function fileOf(step: AgentStep): ProducedFile | null {
+  if (step.kind !== 'tool' || step.status !== 'success') return null
+  const file = (step.result as { file?: unknown } | null | undefined)?.file
+  if (!file || typeof file !== 'object') return null
+  const { name, contentType, sizeBytes, url } = file as Record<string, unknown>
+  if (typeof url !== 'string' || !/^\/api\/agent\/files\/[a-f0-9]{32}$/.test(url)) return null
+  return {
+    name: typeof name === 'string' && name ? name : 'file',
+    contentType: typeof contentType === 'string' ? contentType : 'application/octet-stream',
+    sizeBytes: typeof sizeBytes === 'number' ? sizeBytes : 0,
+    url,
+  }
+}
+
 /** A plain read: not something that waited, or is waiting, on a yes/no. */
 function isRead(step: AgentStep): step is ToolStep {
   return (
@@ -50,7 +70,9 @@ export function toTranscript(steps: AgentStep[]): TranscriptItem[] {
   for (const step of steps) {
     if (isHousekeeping(step)) continue
     if (step.kind === 'plan' && newestPlan.get(step.plan.title.trim().toLowerCase()) !== step.id) continue
-    if (isRead(step)) {
+    // A step that produced a file is the thing the person asked for, not
+    // background reading — it is never folded away.
+    if (isRead(step) && !fileOf(step)) {
       reads.push(step)
       continue
     }
