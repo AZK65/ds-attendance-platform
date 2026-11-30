@@ -63,6 +63,9 @@ services:
       # Staff assistant. Uses OPENROUTER_API_KEY. Optional model id;
       # when empty, the app defaults to x-ai/grok-4.7.
       - ASSISTANT_MODEL=${ASSISTANT_MODEL:-}
+      # How hard the assistant's model thinks per step: low (default), medium,
+      # high. Higher is slower and costs more.
+      - AGENT_REASONING_EFFORT=${AGENT_REASONING_EFFORT:-}
       # Staff assistant speech, also on OPENROUTER_API_KEY. All optional —
       # defaults are elevenlabs/scribe-v2 in, elevenlabs/eleven-flash-v2.5
       # out, voice "brian". Set these to change the voice or swap models if a

@@ -78,7 +78,9 @@ export type AgentStep =
     }
   | { id: string; kind: 'dashboard'; spec: DashboardSpec }
   | { id: string; kind: 'plan'; plan: TaskPlan }
-  | { id: string; kind: 'answer'; markdown: string; suggestions?: string[] }
+  // `streaming` while the text is still arriving: no buttons yet, and not
+  // something to read aloud until it is whole.
+  | { id: string; kind: 'answer'; markdown: string; suggestions?: string[]; streaming?: boolean }
 
 export type AgentRunStatus = 'idle' | 'thinking' | 'working' | 'awaiting-confirmation' | 'done' | 'stopped' | 'error'
 
@@ -131,6 +133,8 @@ export type LlmMessage =
 export type AgentEvent =
   | { type: 'step'; step: AgentStep }
   | { type: 'step-update'; id: string; patch: Partial<Extract<AgentStep, { kind: 'tool' }>> }
+  // Text the model began and then abandoned for a tool call.
+  | { type: 'step-remove'; id: string }
   | { type: 'status'; status: AgentRunStatus }
   | { type: 'messages'; messages: LlmMessage[] }
   | { type: 'error'; message: string }

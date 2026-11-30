@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
-import { AnimatePresence, motion } from 'motion/react'
+import { AnimatePresence } from 'motion/react'
 import { Sparkles } from 'lucide-react'
 import { ComposerBar } from './composer-bar'
 import { AgentWorkspace } from './agent-workspace'
@@ -14,7 +14,6 @@ import { detectLanguage, isLanguageChoice, type LanguageChoice } from '@/lib/age
 // A new key on purpose: the old one held a fixed language for everyone, and
 // the default is now to follow whatever the person speaks or types.
 const LANGUAGE_KEY = 'qazi:agent:language-choice'
-const SPRING = { type: 'spring', stiffness: 380, damping: 34 } as const
 
 /**
  * Mounted once, on every staff page. Fixed to the bottom of the viewport, so
@@ -38,6 +37,9 @@ function AgentComposerInner() {
   const [open, setOpen] = useState(false)
   const [collapsed, setCollapsed] = useState(false)
   const [hovered, setHovered] = useState(false)
+  const [focused, setFocused] = useState(false)
+  const dock = useRef<HTMLDivElement>(null)
+  const leaveTimer = useRef<number | null>(null)
   const [draft, setDraft] = useState('')
   const [language, setLanguage] = useState<LanguageChoice>(() => {
     const saved = window.localStorage.getItem(LANGUAGE_KEY)
@@ -64,22 +66,37 @@ function AgentComposerInner() {
     window.localStorage.setItem(LANGUAGE_KEY, next)
   }, [])
 
-  // Collapse on scroll down, come back on scroll up. Capture phase so inner
-  // scroll containers count too; `last` is seeded once, not per event, or a
-  // single scroll never reads as "down".
+  // Collapse on scroll down, come back on scroll up. Capture phase so the
+  // page's own scroll container counts, wherever it is.
+  //
+  // Only a page-sized scroller counts: a dropdown, a table cell or the text
+  // field itself scrolling is not the person moving down the page. Each
+  // scroller keeps its own position, and it takes a deliberate move — not a
+  // pixel of jitter — to change state.
   useEffect(() => {
     if (open) return
-    let last = 0
+    const anchors = new WeakMap<object, number>()
     const onScroll = (event: Event) => {
-      const target = event.target as HTMLElement | null
-      const top =
-        target instanceof HTMLElement && typeof target.scrollTop === 'number' && target !== document.body
-          ? target.scrollTop
-          : window.scrollY
-      if (top <= 40) setCollapsed(false)
-      else if (top > last + 2) setCollapsed(true)
-      else if (top < last - 2) setCollapsed(false)
-      last = top
+      const target = event.target
+      const element = target instanceof HTMLElement && target !== document.body ? target : null
+      if (element && dock.current?.contains(element)) return
+      if (element && element.clientHeight < window.innerHeight * 0.5) return
+
+      const key: object = element ?? document
+      const top = element ? element.scrollTop : window.scrollY
+      const anchor = anchors.get(key) ?? top
+      if (top <= 40) {
+        setCollapsed(false)
+        anchors.set(key, top)
+      } else if (top - anchor > 32) {
+        setCollapsed(true)
+        anchors.set(key, top)
+      } else if (anchor - top > 16) {
+        setCollapsed(false)
+        anchors.set(key, top)
+      } else if (!anchors.has(key)) {
+        anchors.set(key, top)
+      }
     }
     window.addEventListener('scroll', onScroll, true)
     return () => window.removeEventListener('scroll', onScroll, true)
@@ -88,7 +105,8 @@ function AgentComposerInner() {
   // Read the newest answer aloud when speech is on.
   useEffect(() => {
     if (!spoken.enabled) return
-    const answers = agent.state.steps.filter(step => step.kind === 'answer')
+    // Only whole answers: one still being written would be read out half-finished.
+    const answers = agent.state.steps.filter(step => step.kind === 'answer' && !step.streaming)
     const latest = answers[answers.length - 1]
     if (!latest || latest.id === lastSpokenId.current) return
     lastSpokenId.current = latest.id
@@ -139,8 +157,42 @@ function AgentComposerInner() {
     else void voice.start()
   }, [voice])
 
-  const expanded = !collapsed || hovered
   const micError = voice.error || attachError
+
+  // Leaving waits a beat before collapsing, so brushing past the edge on the
+  // way to a button does not snap the bar shut.
+  const hoverIn = useCallback(() => {
+    if (leaveTimer.current !== null) window.clearTimeout(leaveTimer.current)
+    leaveTimer.current = null
+    setHovered(true)
+  }, [])
+  const hoverOut = useCallback(() => {
+    if (leaveTimer.current !== null) window.clearTimeout(leaveTimer.current)
+    leaveTimer.current = window.setTimeout(() => setHovered(false), 260)
+  }, [])
+  useEffect(
+    () => () => {
+      if (leaveTimer.current !== null) window.clearTimeout(leaveTimer.current)
+    },
+    [],
+  )
+
+  // Never fold the bar away from under someone who is using it.
+  const inUse =
+    focused ||
+    draft.trim().length > 0 ||
+    attachments.length > 0 ||
+    voice.state === 'recording' ||
+    voice.state === 'transcribing' ||
+    agent.busy ||
+    Boolean(micError)
+  const expanded = !collapsed || hovered || inUse
+
+  const expandAndFocus = useCallback(() => {
+    hoverIn()
+    // The click has already re-rendered the bar as usable by the next frame.
+    requestAnimationFrame(() => dock.current?.querySelector('textarea')?.focus())
+  }, [hoverIn])
 
   const bar = (
     <ComposerBar
@@ -165,46 +217,52 @@ function AgentComposerInner() {
     <>
       {!open ? (
         <div
-          className="pointer-events-none fixed inset-x-0 bottom-4 z-40 mx-auto w-full max-w-2xl px-4"
+          className="pointer-events-none fixed inset-x-0 z-40 mx-auto w-full max-w-2xl px-4"
           style={{ bottom: 'max(1rem, env(safe-area-inset-bottom))' }}
-          onMouseEnter={() => setHovered(true)}
-          onMouseLeave={() => setHovered(false)}
         >
-          <AnimatePresence mode="wait" initial={false}>
-            {expanded ? (
-              <motion.div
-                key="full"
-                layout
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: 6 }}
-                transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-                className="pointer-events-auto"
-              >
-                {micError ? (
-                  <p role="alert" className="mb-2 rounded-lg bg-brand-red px-3 py-1.5 text-[12px] text-white">
-                    {micError}
-                  </p>
-                ) : null}
-                {bar}
-              </motion.div>
-            ) : (
-              <motion.button
-                key="pill"
-                type="button"
-                layout
-                onClick={() => setHovered(true)}
-                initial={{ opacity: 0, y: 8 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: 4 }}
-                transition={SPRING}
-                className="pointer-events-auto mx-auto flex h-10 items-center gap-2 rounded-full border border-border bg-card px-4 text-[13px] text-card-foreground shadow-lg shadow-black/5 transition-colors hover:border-brand-red dark:shadow-black/40"
-              >
-                <Sparkles className="h-4 w-4 text-brand-red" />
-                Ask the assistant
-              </motion.button>
-            )}
-          </AnimatePresence>
+          {/* One dock, two faces. Both stay mounted and cross-fade from the
+              same bottom-centre point, so collapsing reads as the bar
+              shrinking into the pill — no gap between one leaving and the
+              other arriving, and nothing typed is lost to a remount. */}
+          <div
+            ref={dock}
+            className="relative"
+            onMouseEnter={hoverIn}
+            onMouseLeave={hoverOut}
+            onFocusCapture={() => setFocused(true)}
+            onBlurCapture={event => {
+              if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocused(false)
+            }}
+          >
+            <div
+              inert={!expanded}
+              className={`origin-bottom transition-[opacity,transform] duration-[240ms] ease-[cubic-bezier(0.22,1,0.36,1)] will-change-transform motion-reduce:transition-none ${
+                expanded
+                  ? 'pointer-events-auto translate-y-0 scale-100 opacity-100'
+                  : 'pointer-events-none translate-y-3 scale-[0.92] opacity-0'
+              }`}
+            >
+              {micError ? (
+                <p role="alert" className="mb-2 rounded-lg bg-brand-red px-3 py-1.5 text-[12px] text-white">
+                  {micError}
+                </p>
+              ) : null}
+              {bar}
+            </div>
+
+            <button
+              type="button"
+              onClick={expandAndFocus}
+              tabIndex={expanded ? -1 : 0}
+              aria-hidden={expanded}
+              className={`absolute bottom-0 left-1/2 flex h-10 -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-full border border-border bg-card px-4 text-[13px] text-card-foreground shadow-lg shadow-black/5 transition-[opacity,transform,border-color] duration-[240ms] ease-[cubic-bezier(0.22,1,0.36,1)] hover:border-brand-red focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-red motion-reduce:transition-none dark:shadow-black/40 ${
+                expanded ? 'pointer-events-none scale-90 opacity-0' : 'pointer-events-auto scale-100 opacity-100'
+              }`}
+            >
+              <Sparkles className="h-4 w-4 text-brand-red" />
+              Ask the assistant
+            </button>
+          </div>
         </div>
       ) : null}
 

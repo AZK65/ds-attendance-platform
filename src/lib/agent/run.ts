@@ -10,7 +10,7 @@
 // app.
 
 import { randomUUID } from 'crypto'
-import { chat, parseSuggestions, type ToolSchema } from './model'
+import { chat, parseSuggestions, visibleWhileStreaming, type ToolSchema } from './model'
 import type {
   AgentStep,
   ConfirmRequest,
@@ -71,7 +71,14 @@ export type RunCallbacks = {
   onStepUpdate: (id: string, patch: Partial<Extract<AgentStep, { kind: 'tool' }>>) => void
   onDashboard: (spec: DashboardSpec) => void
   onPlan: (plan: TaskPlan) => void
-  onAnswer: (markdown: string, suggestions: string[]) => void
+  /**
+   * An answer is being written. Called repeatedly with the text so far under
+   * one id; onAnswer later settles that same id, or onAnswerDropped withdraws
+   * it when the model turns out to be calling a tool instead.
+   */
+  onAnswerText: (id: string, soFar: string) => void
+  onAnswerDropped: (id: string) => void
+  onAnswer: (id: string, markdown: string, suggestions: string[]) => void
   /**
    * A write tool is waiting on a human. Persist the pending row keyed by
    * `token` and stop streaming; the client resumes with that token.
@@ -287,15 +294,31 @@ export async function runAgent(
   for (let turn = 0; turn < MAX_TURNS; turn += 1) {
     if (ctx.signal?.aborted) return 'stopped'
 
-    const reply = await chat(messages, schemas, ctx.signal)
+    const answerId = `answer-${Date.now()}-${turn}`
+    let shown = false
+    let lastSent = 0
+    const reply = await chat(messages, schemas, ctx.signal, soFar => {
+      // A frame every ~50 ms is smooth to read and does not flood the stream.
+      const now = Date.now()
+      if (now - lastSent < 50) return
+      const visible = visibleWhileStreaming(soFar)
+      if (!visible) return
+      lastSent = now
+      shown = true
+      cb.onAnswerText(answerId, visible)
+    })
     const calls = reply.tool_calls ?? []
 
     if (calls.length === 0) {
       const { markdown, suggestions } = parseSuggestions(reply.content ?? '')
       messages.push({ role: 'assistant', content: markdown })
-      cb.onAnswer(markdown, suggestions)
+      cb.onAnswer(answerId, markdown, suggestions)
       return 'done'
     }
+
+    // It started to say something, then reached for a tool: that text was a
+    // note to itself, not the answer.
+    if (shown) cb.onAnswerDropped(answerId)
 
     messages.push({ role: 'assistant', content: reply.content ?? null, tool_calls: calls })
     const paused = await runToolCalls(calls, tools, messages, cb, ctx, null)
@@ -306,6 +329,6 @@ export async function runAgent(
   const note =
     'I did not finish that in the steps I had. Tell me which part to pick up and I will carry on.'
   messages.push({ role: 'assistant', content: note })
-  cb.onAnswer(note, [])
+  cb.onAnswer(`answer-${Date.now()}-limit`, note, [])
   return 'done'
 }

@@ -85,17 +85,19 @@ function AnswerTurn({
         className="rounded-2xl border border-border bg-card px-4 py-3 text-[14.5px] text-card-foreground"
       >
         <AnswerMarkdown markdown={step.markdown} />
-        <div className="mt-2 flex justify-end">
-          <button
-            type="button"
-            onClick={() => (speaking ? onStopSpeaking() : onSpeak(step.markdown))}
-            aria-label={speaking ? 'Stop reading aloud' : 'Read this answer aloud'}
-            className="inline-flex h-7 items-center gap-1.5 rounded-full px-2 text-[11.5px] text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-red"
-          >
-            {speaking ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
-            {speaking ? 'Stop' : speakEnabled ? 'Replay' : 'Read aloud'}
-          </button>
-        </div>
+        {step.streaming ? null : (
+          <div className="mt-2 flex justify-end">
+            <button
+              type="button"
+              onClick={() => (speaking ? onStopSpeaking() : onSpeak(step.markdown))}
+              aria-label={speaking ? 'Stop reading aloud' : 'Read this answer aloud'}
+              className="inline-flex h-7 items-center gap-1.5 rounded-full px-2 text-[11.5px] text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-red"
+            >
+              {speaking ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
+              {speaking ? 'Stop' : speakEnabled ? 'Replay' : 'Read aloud'}
+            </button>
+          </div>
+        )}
       </div>
 
       {step.suggestions && step.suggestions.length > 0 ? (

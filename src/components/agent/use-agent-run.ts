@@ -12,6 +12,13 @@ import type {
 /** A file picked in the composer, ready to send. */
 export type PendingAttachment = AgentAttachment & { dataUrl: string }
 
+/** Ends a turn's loose ends: spinners stop, half-arrived answers are dropped. */
+function settleSteps(steps: AgentStep[]): AgentStep[] {
+  return steps
+    .filter(step => !(step.kind === 'answer' && step.streaming))
+    .map(step => (step.kind === 'thinking' && !step.done ? { ...step, done: true } : step))
+}
+
 export type ChatSummary = { id: string; title: string; updatedAt: string; language: string }
 
 const EMPTY: AgentRunState = {
@@ -73,6 +80,8 @@ export function useAgentRun() {
           )
           return { ...previous, steps }
         }
+        case 'step-remove':
+          return { ...previous, steps: previous.steps.filter(step => step.id !== event.id) }
         case 'status':
           return { ...previous, status: event.status }
         default:
@@ -147,9 +156,7 @@ export function useAgentRun() {
         // Whatever happened, no spinner outlives its stream.
         setState(previous => ({
           ...previous,
-          steps: previous.steps.map(step =>
-            step.kind === 'thinking' && !step.done ? { ...step, done: true } : step,
-          ),
+          steps: settleSteps(previous.steps),
         }))
         void refreshChats()
       } catch (caught) {
@@ -161,9 +168,7 @@ export function useAgentRun() {
         setState(previous => ({
           ...previous,
           status: 'error',
-          steps: previous.steps.map(step =>
-            step.kind === 'thinking' && !step.done ? { ...step, done: true } : step,
-          ),
+          steps: settleSteps(previous.steps),
         }))
       }
     },
@@ -221,9 +226,7 @@ export function useAgentRun() {
     setState(previous => ({
       ...previous,
       status: 'stopped',
-      steps: previous.steps.map(step =>
-        step.kind === 'thinking' && !step.done ? { ...step, done: true } : step,
-      ),
+      steps: settleSteps(previous.steps),
     }))
   }, [])
 
