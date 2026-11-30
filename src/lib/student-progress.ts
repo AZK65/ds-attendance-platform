@@ -95,22 +95,28 @@ export async function teamupClassScan(
   }
   if (nameLower) queries.push(nameLower)
 
+  // The searches do not depend on each other, so they run together: up to
+  // five round trips to Teamup cost the time of the slowest one, not the sum.
+  const batches = await Promise.all(
+    queries.map(async (q): Promise<TeamupEvent[]> => {
+      try {
+        const url = `${TEAMUP_BASE}/${calendarKey}/events?startDate=${formatDate(rangeStart)}&endDate=${formatDate(rangeEnd)}&query=${encodeURIComponent(q)}`
+        const res = await fetch(url, { headers: { 'Teamup-Token': apiKey } })
+        if (!res.ok) return []
+        const data = (await res.json()) as { events?: TeamupEvent[] }
+        return data.events || []
+      } catch {
+        // best-effort — ignore network errors
+        return []
+      }
+    }),
+  )
   const seen = new Set<string>()
   const all: TeamupEvent[] = []
-  for (const q of queries) {
-    try {
-      const url = `${TEAMUP_BASE}/${calendarKey}/events?startDate=${formatDate(rangeStart)}&endDate=${formatDate(rangeEnd)}&query=${encodeURIComponent(q)}`
-      const res = await fetch(url, { headers: { 'Teamup-Token': apiKey } })
-      if (!res.ok) continue
-      const data = (await res.json()) as { events?: TeamupEvent[] }
-      for (const ev of data.events || []) {
-        if (!seen.has(ev.id)) {
-          seen.add(ev.id)
-          all.push(ev)
-        }
-      }
-    } catch {
-      // best-effort — ignore network errors
+  for (const ev of batches.flat()) {
+    if (!seen.has(ev.id)) {
+      seen.add(ev.id)
+      all.push(ev)
     }
   }
 

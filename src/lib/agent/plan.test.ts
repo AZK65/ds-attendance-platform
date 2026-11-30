@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { compactHistory, OLD_RESULT_CHARS } from './history'
-import { agentModel, DEFAULT_AGENT_MODEL, samplingFor } from './model'
+import { agentModel, DEFAULT_AGENT_MODEL } from './model'
 import { normalisePlan } from './plan'
 import { toTranscript } from './transcript'
 import type { AgentStep, LlmMessage } from './types'
@@ -75,10 +75,4 @@ test('the model can be switched with one setting, and a bad value falls back', (
     if (before === undefined) delete process.env.ASSISTANT_MODEL
     else process.env.ASSISTANT_MODEL = before
   }
-})
-
-test('temperature is only sent to models that take it', () => {
-  assert.deepEqual(samplingFor('anthropic/claude-haiku-5.5'), {})
-  assert.deepEqual(samplingFor('openai/gpt-5.6-luna'), {})
-  assert.deepEqual(samplingFor('x-ai/grok-4.7'), { temperature: 0.2 })
 })

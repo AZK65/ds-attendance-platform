@@ -11,7 +11,8 @@ import { ConfirmCard } from './confirm-card'
 import { TaskStepsCard } from './task-steps-card'
 import { ToolIcon } from './tool-icon'
 import { toTranscript, type ToolStep } from '@/lib/agent/transcript'
-import { RTL_LANGUAGES, type AgentLanguage, type AgentRunState, type AgentStep } from '@/lib/agent/types'
+import { directionOf } from '@/lib/agent/language'
+import type { AgentRunState, AgentStep } from '@/lib/agent/types'
 
 const EASE = [0.22, 1, 0.36, 1] as const
 
@@ -34,13 +35,13 @@ function toolCard(step: ToolStep) {
   )
 }
 
-function UserTurn({ step, rtl }: { step: Extract<AgentStep, { kind: 'user' }>; rtl: boolean }) {
+function UserTurn({ step }: { step: Extract<AgentStep, { kind: 'user' }> }) {
   return (
     <div className="flex justify-end">
       {/* text-white explicitly: the surface is brand-red, and relying on a
           *-foreground token here is how this goes invisible. */}
       <div
-        dir={rtl ? 'rtl' : 'ltr'}
+        dir={directionOf(step.text)}
         className="max-w-[min(85%,520px)] rounded-2xl rounded-br-md bg-brand-red px-4 py-2.5 text-[14.5px] leading-[1.5] text-white"
       >
         {step.text}
@@ -64,7 +65,6 @@ function UserTurn({ step, rtl }: { step: Extract<AgentStep, { kind: 'user' }>; r
 
 function AnswerTurn({
   step,
-  rtl,
   speakEnabled,
   speaking,
   onSpeak,
@@ -72,7 +72,6 @@ function AnswerTurn({
   onAction,
 }: {
   step: Extract<AgentStep, { kind: 'answer' }>
-  rtl: boolean
   speakEnabled: boolean
   speaking: boolean
   onSpeak: (text: string) => void
@@ -82,21 +81,23 @@ function AnswerTurn({
   return (
     <div className="space-y-3">
       <div
-        dir={rtl ? 'rtl' : 'ltr'}
+        dir={directionOf(step.markdown)}
         className="rounded-2xl border border-border bg-card px-4 py-3 text-[14.5px] text-card-foreground"
       >
         <AnswerMarkdown markdown={step.markdown} />
-        <div className="mt-2 flex justify-end">
-          <button
-            type="button"
-            onClick={() => (speaking ? onStopSpeaking() : onSpeak(step.markdown))}
-            aria-label={speaking ? 'Stop reading aloud' : 'Read this answer aloud'}
-            className="inline-flex h-7 items-center gap-1.5 rounded-full px-2 text-[11.5px] text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-red"
-          >
-            {speaking ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
-            {speaking ? 'Stop' : speakEnabled ? 'Replay' : 'Read aloud'}
-          </button>
-        </div>
+        {step.streaming ? null : (
+          <div className="mt-2 flex justify-end">
+            <button
+              type="button"
+              onClick={() => (speaking ? onStopSpeaking() : onSpeak(step.markdown))}
+              aria-label={speaking ? 'Stop reading aloud' : 'Read this answer aloud'}
+              className="inline-flex h-7 items-center gap-1.5 rounded-full px-2 text-[11.5px] text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-red"
+            >
+              {speaking ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
+              {speaking ? 'Stop' : speakEnabled ? 'Replay' : 'Read aloud'}
+            </button>
+          </div>
+        )}
       </div>
 
       {step.suggestions && step.suggestions.length > 0 ? (
@@ -121,7 +122,6 @@ function AnswerTurn({
 export function AgentRunView({
   state,
   busy,
-  language,
   speakEnabled,
   speaking,
   onSpeak,
@@ -131,7 +131,6 @@ export function AgentRunView({
 }: {
   state: AgentRunState
   busy: boolean
-  language: AgentLanguage
   speakEnabled: boolean
   speaking: boolean
   onSpeak: (text: string) => void
@@ -139,7 +138,6 @@ export function AgentRunView({
   onAction: (text: string) => void
   onDecide: (token: string, decision: 'approved' | 'rejected') => void
 }) {
-  const rtl = RTL_LANGUAGES.includes(language)
   const transcript = toTranscript(state.steps)
 
   return (
@@ -165,7 +163,6 @@ export function AgentRunView({
             <TranscriptStep
               key={item.step.id}
               step={item.step}
-              rtl={rtl}
               busy={busy}
               speakEnabled={speakEnabled}
               speaking={speaking}
@@ -183,7 +180,6 @@ export function AgentRunView({
 
 function TranscriptStep({
   step,
-  rtl,
   busy,
   speakEnabled,
   speaking,
@@ -193,7 +189,6 @@ function TranscriptStep({
   onDecide,
 }: {
   step: AgentStep
-  rtl: boolean
   busy: boolean
   speakEnabled: boolean
   speaking: boolean
@@ -209,7 +204,7 @@ function TranscriptStep({
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.35, ease: EASE }}
     >
-      {step.kind === 'user' ? <UserTurn step={step} rtl={rtl} /> : null}
+      {step.kind === 'user' ? <UserTurn step={step} /> : null}
 
       {step.kind === 'thinking' ? (
         <ThinkingLoader
@@ -249,7 +244,6 @@ function TranscriptStep({
       {step.kind === 'answer' ? (
         <AnswerTurn
           step={step}
-          rtl={rtl}
           speakEnabled={speakEnabled}
           speaking={speaking}
           onSpeak={onSpeak}

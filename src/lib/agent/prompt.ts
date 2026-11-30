@@ -1,5 +1,6 @@
 import { AREAS } from './platform-api'
 import { WRITE_TOOL_NAMES } from './tools'
+import type { AgentLanguage } from './types'
 
 // The staff agent's system prompt.
 //
@@ -8,7 +9,10 @@ import { WRITE_TOOL_NAMES } from './tools'
 // talks to Qazi staff who know exactly what it is, so it is plain, direct and
 // says when it does not know.
 
-export function buildAgentSystemPrompt(): string {
+const LANGUAGE_NAMES: Record<AgentLanguage, string> = { en: 'English', fr: 'French', ur: 'Urdu', ar: 'Arabic' }
+
+/** `pinned` is the reply language staff chose, or undefined to follow them. */
+export function buildAgentSystemPrompt(pinned?: AgentLanguage): string {
   const now = new Intl.DateTimeFormat('en-CA', {
     timeZone: 'America/Toronto',
     dateStyle: 'full',
@@ -22,7 +26,7 @@ export function buildAgentSystemPrompt(): string {
 
 # LANGUAGE
 
-Answer in the language the staff member used — English, French, Urdu or Arabic. Match it per message: if they switch, you switch. Never mix two languages in one reply. Their message may have been dictated, so expect transcription slips in names and numbers; read through an obvious mis-hearing rather than repeating it back wrong. If a name is genuinely unclear, look it up with find_students and ask which of the matches they meant.
+Answer in the language the staff member used — English, French, Urdu or Arabic. Match it per message: if they switch, you switch. Never mix two languages in one reply. Urdu is written in Urdu script: if a message reaches you in Hindi (Devanagari) script it is Urdu that was transcribed in the wrong alphabet, so read it as Urdu and answer in Urdu script, never in Devanagari. Their message may have been dictated, so expect transcription slips in names and numbers; read through an obvious mis-hearing rather than repeating it back wrong. If a name is genuinely unclear, look it up with find_students and ask which of the matches they meant.
 
 # HOW YOU WORK
 
@@ -107,5 +111,9 @@ Two to four short suggestions, written as the staff member would say them, in th
 
 # NOW
 
-Current Montreal time: ${now}`
+Current Montreal time: ${now}${
+    pinned
+      ? `\n\nThe staff member has set the reply language to ${LANGUAGE_NAMES[pinned]}. Answer in ${LANGUAGE_NAMES[pinned]} whatever language their message is in.`
+      : ''
+  }`
 }

@@ -3,13 +3,21 @@
 import { useEffect, useRef } from 'react'
 import { motion } from 'motion/react'
 import { ArrowUp, FileText, Loader2, Mic, Paperclip, Square, Volume2, VolumeX, X } from 'lucide-react'
-import { AGENT_LANGUAGES, RTL_LANGUAGES, type AgentLanguage } from '@/lib/agent/types'
+import type { LanguageChoice } from '@/lib/agent/language'
 import type { MicState } from './use-voice'
 import type { PendingAttachment } from './use-agent-run'
 
 export const COMPOSER_LAYOUT_ID = 'qazi-agent-composer-bar'
 
-const LANGUAGE_LABELS: Record<AgentLanguage, string> = { en: 'EN', fr: 'FR', ur: 'UR', ar: 'AR' }
+// "Auto" first and by default: speak or type in any of the four and the
+// agent follows. The others pin one language for the mic and the replies.
+const LANGUAGE_CHOICES: { code: LanguageChoice; label: string; hint: string }[] = [
+  { code: 'auto', label: 'AUTO', hint: 'Follow the language I speak or type' },
+  { code: 'en', label: 'EN', hint: 'Always English' },
+  { code: 'fr', label: 'FR', hint: 'Always French' },
+  { code: 'ur', label: 'UR', hint: 'Always Urdu' },
+  { code: 'ar', label: 'AR', hint: 'Always Arabic' },
+]
 
 const SPRING = { type: 'spring', stiffness: 380, damping: 34 } as const
 
@@ -40,8 +48,8 @@ export function ComposerBar({
   onMicToggle: () => void
   speakEnabled: boolean
   onSpeakToggle: () => void
-  language: AgentLanguage
-  onLanguageChange: (language: AgentLanguage) => void
+  language: LanguageChoice
+  onLanguageChange: (language: LanguageChoice) => void
   attachments: PendingAttachment[]
   onAddFiles: (files: File[]) => void
   onRemoveAttachment: (index: number) => void
@@ -65,7 +73,6 @@ export function ComposerBar({
 
   const recording = mic === 'recording'
   const transcribing = mic === 'transcribing'
-  const rtl = RTL_LANGUAGES.includes(language)
 
   return (
     <motion.div
@@ -127,7 +134,7 @@ export function ComposerBar({
         <textarea
           ref={field}
           value={value}
-          dir={rtl ? 'rtl' : 'ltr'}
+          dir="auto"
           onChange={event => onChange(event.target.value)}
           onPaste={event => {
             // A screenshot on the clipboard attaches instead of pasting nothing.
@@ -206,17 +213,18 @@ export function ComposerBar({
 
       <div className="flex items-center justify-between gap-3 border-t border-border px-3 py-1.5">
         <div className="flex items-center gap-0.5" role="group" aria-label="Reply language">
-          {AGENT_LANGUAGES.map(code => (
+          {LANGUAGE_CHOICES.map(({ code, label, hint }) => (
             <button
               key={code}
               type="button"
               onClick={() => onLanguageChange(code)}
               aria-pressed={language === code}
+              title={hint}
               className={`rounded-full px-2 py-1 text-[10.5px] font-semibold tracking-[0.08em] transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-red ${
                 language === code ? 'bg-foreground text-background' : 'text-muted-foreground hover:text-foreground'
               }`}
             >
-              {LANGUAGE_LABELS[code]}
+              {label}
             </button>
           ))}
         </div>

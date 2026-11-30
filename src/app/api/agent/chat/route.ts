@@ -139,7 +139,7 @@ export async function POST(request: NextRequest) {
 
   // The system prompt carries the current time, so it is rebuilt each turn and
   // kept out of storage.
-  const conversation: LlmMessage[] = [{ role: 'system', content: buildAgentSystemPrompt() }, ...messages]
+  const conversation: LlmMessage[] = [{ role: 'system', content: buildAgentSystemPrompt(language) }, ...messages]
 
   if (!approval) {
     const said = text || 'Please look at what I attached.'
@@ -222,9 +222,16 @@ export async function POST(request: NextRequest) {
           steps.push(step)
           send({ type: 'step', step })
         },
-        onAnswer: (markdown, suggestions) => {
+        // Shown as it is written, but only the finished answer is kept.
+        onAnswerText: (id, soFar) => {
+          send({ type: 'step', step: { id, kind: 'answer', markdown: soFar, streaming: true } })
+        },
+        onAnswerDropped: id => {
+          send({ type: 'step-remove', id })
+        },
+        onAnswer: (id, markdown, suggestions) => {
           markThinkingDone()
-          const step: AgentStep = { id: `answer-${Date.now()}`, kind: 'answer', markdown, suggestions }
+          const step: AgentStep = { id, kind: 'answer', markdown, suggestions }
           steps.push(step)
           send({ type: 'step', step })
         },

@@ -6,7 +6,8 @@ import { AlertCircle, MessageSquarePlus, PanelLeftClose, PanelLeftOpen, Sparkles
 import { ComposerBar } from './composer-bar'
 import { AgentRunView } from './agent-run-view'
 import type { ChatSummary, PendingAttachment } from './use-agent-run'
-import type { AgentLanguage, AgentRunState } from '@/lib/agent/types'
+import type { LanguageChoice } from '@/lib/agent/language'
+import type { AgentRunState } from '@/lib/agent/types'
 import type { MicState } from './use-voice'
 
 const EASE = [0.22, 1, 0.36, 1] as const
@@ -59,7 +60,7 @@ export function AgentWorkspace({
   busy: boolean
   error: string | null
   draft: string
-  language: AgentLanguage
+  language: LanguageChoice
   mic: MicState
   speakEnabled: boolean
   speaking: boolean
@@ -70,7 +71,7 @@ export function AgentWorkspace({
   onStop: () => void
   onMicToggle: () => void
   onSpeakToggle: () => void
-  onLanguageChange: (language: AgentLanguage) => void
+  onLanguageChange: (language: LanguageChoice) => void
   attachments: PendingAttachment[]
   onAddFiles: (files: File[]) => void
   onRemoveAttachment: (index: number) => void
@@ -86,15 +87,19 @@ export function AgentWorkspace({
 
   // Open by default on a wide screen, closed on a phone where it would cover
   // the transcript. The choice is remembered on desktop.
-  const [sidebarOpen, setSidebarOpen] = useState(false)
-  const [narrow, setNarrow] = useState(false)
+  // Read on the first render, not in an effect: the workspace only ever
+  // mounts in the browser, and starting closed then opening a frame later
+  // made the sidebar slide in every single time the assistant was opened.
+  const [narrow, setNarrow] = useState(() => window.matchMedia('(max-width: 767px)').matches)
+  const [sidebarOpen, setSidebarOpen] = useState(
+    () => !window.matchMedia('(max-width: 767px)').matches && window.localStorage.getItem(SIDEBAR_KEY) !== '0',
+  )
   useEffect(() => {
     const media = window.matchMedia('(max-width: 767px)')
     const sync = () => {
       setNarrow(media.matches)
       setSidebarOpen(media.matches ? false : window.localStorage.getItem(SIDEBAR_KEY) !== '0')
     }
-    sync()
     media.addEventListener('change', sync)
     return () => media.removeEventListener('change', sync)
   }, [])
@@ -123,9 +128,12 @@ export function AgentWorkspace({
     }
   }, [onClose])
 
+  // Follow new steps, and follow an answer down the page as it is written.
+  const lastStep = state.steps[state.steps.length - 1]
+  const writing = lastStep?.kind === 'answer' && lastStep.streaming ? Math.floor(lastStep.markdown.length / 120) : 0
   useEffect(() => {
-    bottom.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
-  }, [state.steps.length])
+    bottom.current?.scrollIntoView({ behavior: writing > 0 ? 'auto' : 'smooth', block: 'end' })
+  }, [state.steps.length, writing])
 
   return (
     <motion.div
@@ -172,12 +180,12 @@ export function AgentWorkspace({
             <motion.aside
               key="sidebar"
               id="agent-history"
-              initial={{ width: 0, opacity: 0 }}
-              animate={{ width: SIDEBAR_WIDTH, opacity: 1 }}
-              exit={{ width: 0, opacity: 0 }}
-              transition={{ duration: 0.28, ease: EASE }}
-              className={`shrink-0 overflow-hidden border-r border-border backdrop-blur-xl ${
-                narrow ? 'absolute inset-y-0 left-0 z-20 bg-card' : 'bg-card/50'
+              initial={{ width: 0 }}
+              animate={{ width: SIDEBAR_WIDTH }}
+              exit={{ width: 0 }}
+              transition={{ duration: 0.26, ease: EASE }}
+              className={`shrink-0 overflow-hidden border-r border-border ${
+                narrow ? 'absolute inset-y-0 left-0 z-20 bg-card shadow-xl' : 'bg-card/70'
               }`}
             >
               <div className="flex h-full flex-col" style={{ width: SIDEBAR_WIDTH }}>
@@ -287,7 +295,6 @@ export function AgentWorkspace({
                 <AgentRunView
                   state={state}
                   busy={busy}
-                  language={language}
                   speakEnabled={speakEnabled}
                   speaking={speaking}
                   onSpeak={onSpeak}
