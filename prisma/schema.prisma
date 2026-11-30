@@ -1367,6 +1367,10 @@ model AgentPendingAction {
   args       String
   // JSON ConfirmRequest — the preview text shown to the person.
   confirm    String
+  // JSON of the attached files the arguments point at ("$attachment:0"), kept
+  // so an approval given a minute later can still send the file. Null when
+  // the action references none.
+  attachments String?
   toolCallId String
   createdAt  DateTime  @default(now())
   expiresAt  DateTime

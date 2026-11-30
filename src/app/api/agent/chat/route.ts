@@ -4,6 +4,7 @@ import { buildAgentSystemPrompt } from '@/lib/agent/prompt'
 import { AGENT_TOOLS } from '@/lib/agent/tools'
 import { runAgent, type Approval, type RunCallbacks } from '@/lib/agent/run'
 import { openRouterKey } from '@/lib/agent/model'
+import { referencesAttachment } from '@/lib/agent/platform-api'
 import { claimPending, createChat, loadChat, savePending, saveChat } from '@/lib/agent/store'
 import {
   isAgentLanguage,
@@ -114,6 +115,7 @@ export async function POST(request: NextRequest) {
   const chatId = chat.id
 
   let approval: Approval | null = null
+  let resumedAttachments: IncomingAttachment[] = []
   if (approveToken) {
     const claimed = await claimPending(approveToken, chatId, approveDecision)
     if (!claimed) {
@@ -123,6 +125,8 @@ export async function POST(request: NextRequest) {
       )
     }
     approval = { toolCallId: claimed.toolCallId, decision: approveDecision, args: claimed.args }
+    // Files the approved action points at were parked with it; bring them back.
+    resumedAttachments = claimed.attachments
   } else if (!text && attachments.length === 0) {
     return Response.json({ error: 'Nothing to send.' }, { status: 400 })
   }
@@ -154,6 +158,8 @@ export async function POST(request: NextRequest) {
       conversation.push({ role: 'user', content: parts })
     }
   }
+
+  const turnAttachments: IncomingAttachment[] = approval ? resumedAttachments : attachments
 
   const encoder = new TextEncoder()
   const cookie = request.headers.get('cookie') || ''
@@ -211,6 +217,8 @@ export async function POST(request: NextRequest) {
             toolCallId: pending.toolCallId,
             args: pending.args,
             confirm: pending.confirm,
+            // Only when the action actually points at a file.
+            attachments: referencesAttachment(pending.args) ? turnAttachments : [],
           })
         },
       }
@@ -221,7 +229,7 @@ export async function POST(request: NextRequest) {
           conversation,
           AGENT_TOOLS,
           callbacks,
-          { cookie, signal: abort.signal },
+          { cookie, attachments: turnAttachments, signal: abort.signal },
           approval,
         )
         status = outcome

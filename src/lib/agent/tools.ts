@@ -37,6 +37,17 @@ import { PUT as groupScheduleRoute } from '@/app/api/groups/[groupId]/schedule/r
 import { POST as groupMessageRoute } from '@/app/api/groups/[groupId]/message/route'
 import { POST as groupMembersRoute } from '@/app/api/groups/[groupId]/members/route'
 import type { AgentTool } from './run'
+import {
+  areaSummary,
+  callPlatform,
+  classifyRequest,
+  describeOperation,
+  guideForArea,
+  searchCatalog,
+  AREAS,
+  type GatewayRequest,
+  type HttpMethod,
+} from './platform-api'
 import type { ConfirmRequest } from './types'
 
 // ── plumbing ────────────────────────────────────────────────────
@@ -1144,6 +1155,192 @@ const createCertificates: AgentTool = {
   },
 }
 
+// ── the whole platform ──────────────────────────────────────────
+//
+// Everything above is hand-built for the questions and actions that come up
+// daily, with previews written for each. These three tools cover the rest:
+// every other screen of the platform, through the same API the screens use.
+
+const HTTP_METHODS: HttpMethod[] = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE']
+
+function gatewayRequest(args: Record<string, unknown>, fallbackMethod: HttpMethod): GatewayRequest {
+  const method = (HTTP_METHODS as string[]).includes(str(args.method).toUpperCase())
+    ? (str(args.method).toUpperCase() as HttpMethod)
+    : fallbackMethod
+  const object = (value: unknown) =>
+    value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined
+  return {
+    method,
+    path: str(args.path),
+    query: object(args.query),
+    body: args.body === undefined || args.body === null ? undefined : args.body,
+    form: object(args.form),
+  }
+}
+
+/** Arguments as a person would read them: one line each, long values cut. */
+function describeFields(value: unknown): string[] {
+  if (!value || typeof value !== 'object') return []
+  return Object.entries(value as Record<string, unknown>)
+    .slice(0, 14)
+    .map(([key, entry]) => {
+      const text = typeof entry === 'string' ? entry : JSON.stringify(entry)
+      const shown =
+        typeof entry === 'string' && /^\$attachment/.test(entry)
+          ? 'the attached file'
+          : (text ?? '').length > 160
+            ? `${(text ?? '').slice(0, 160)}…`
+            : text
+      return `${key}: ${shown}`
+    })
+}
+
+const platformGuide: AgentTool = {
+  name: 'platform_api_guide',
+  icon: 'search',
+  summary: args =>
+    str(args.search)
+      ? `Searched the platform for "${str(args.search)}"`
+      : str(args.area)
+        ? `Looked up what the platform can do with ${str(args.area)}`
+        : 'Listed the platform areas',
+  schema: {
+    type: 'function',
+    function: {
+      name: 'platform_api_guide',
+      description:
+        'The map of everything the platform can do. Call with no arguments to list the areas. Call with an area to get every operation in it: method, path, what it does, the fields it reads, and whether it is "read" (use platform_read), "write" (use platform_action — a person approves it) or "blocked". Call with search to find operations by keyword across all areas. Always look an operation up here before calling it — do not guess paths or field names.',
+      parameters: {
+        type: 'object',
+        properties: {
+          area: { type: 'string', description: `One of: ${Object.keys(AREAS).join(', ')}.` },
+          search: { type: 'string', description: 'Keyword to find across every area, e.g. "refund", "signature", "reminder".' },
+        },
+        additionalProperties: false,
+      },
+    },
+  },
+  run: async args => {
+    const search = str(args.search)
+    if (search) {
+      const matches = searchCatalog(search)
+      return { search, count: matches.length, operations: matches }
+    }
+    const area = str(args.area)
+    if (!area || !(area in AREAS)) {
+      return {
+        ...(area ? { unknownArea: area } : {}),
+        areas: areaSummary(),
+        next: 'Call again with one of these areas to see its operations.',
+      }
+    }
+    return {
+      area,
+      about: AREAS[area],
+      operations: guideForArea(area),
+      pathParams: 'Replace [bracketed] segments with real ids, e.g. /api/invoice/[id] → /api/invoice/clx123.',
+    }
+  },
+}
+
+const platformRead: AgentTool = {
+  name: 'platform_read',
+  icon: 'search',
+  summary: args => {
+    const request = gatewayRequest(args, 'GET')
+    const entry = describeOperation(request.method, request.path)
+    return entry?.doc ? `${request.method} ${request.path} — ${entry.doc.slice(0, 90)}` : `${request.method} ${request.path}`
+  },
+  schema: {
+    type: 'function',
+    function: {
+      name: 'platform_read',
+      description:
+        'Read anything on the platform: any operation platform_api_guide marks "read". Runs immediately and changes nothing. Use it for every screen the purpose-built tools do not cover — invoices lists, leads, inbox chats, registrations, kiosks, LMS, Zoom, settings, message logs, and so on. Also runs the read-only helpers that take a POST, such as OCR: to read an attached licence or attendance sheet, POST /api/ocr with body {"licenceImage": "$attachment:0"} (or attendanceImage / combinedImage). "$attachment:N" stands for the N-th file attached to the current message.',
+      parameters: {
+        type: 'object',
+        properties: {
+          path: { type: 'string', description: 'The route path with real ids filled in, e.g. /api/invoice/list.' },
+          method: { type: 'string', enum: ['GET', 'POST'], description: 'GET unless the guide lists the read as a POST.' },
+          query: { type: 'object', description: 'Query-string parameters.', additionalProperties: true },
+          body: { type: 'object', description: 'JSON body, for read-only POSTs only.', additionalProperties: true },
+        },
+        required: ['path'],
+        additionalProperties: false,
+      },
+    },
+  },
+  run: async (args, ctx) => {
+    const request = gatewayRequest(args, 'GET')
+    const verdict = classifyRequest(request.method, request.path)
+    if (verdict.tier === 'blocked') throw new Error(verdict.reason || 'That cannot be called.')
+    if (verdict.tier !== 'read') {
+      throw new Error(`${request.method} ${request.path} changes something, so it needs approval. Call platform_action instead.`)
+    }
+    return callPlatform(request, ctx)
+  },
+}
+
+const platformAction: AgentTool = {
+  name: 'platform_action',
+  icon: 'wrench',
+  summary: args => {
+    const request = gatewayRequest(args, 'POST')
+    return str(args.purpose) || `${request.method} ${request.path}`
+  },
+  schema: {
+    type: 'function',
+    function: {
+      name: 'platform_action',
+      description:
+        'Do anything on the platform that changes something: any operation platform_api_guide marks "write". The staff member is shown the exact request and must approve it before it runs. Prefer a purpose-built tool when one exists (create_group, schedule_group_classes, move_class, send_group_message, add_group_member, create_certificates) — their confirmation cards are clearer. Look the operation up in platform_api_guide first, fill in real ids from earlier reads, and send only fields the guide lists. Use "$attachment:N" as a value to send the N-th attached file (in body for routes that take a data URL, in form for file uploads).',
+      parameters: {
+        type: 'object',
+        properties: {
+          purpose: { type: 'string', description: 'One plain sentence, in the staff member’s language, saying what this does and to whom. Shown on the approval card.' },
+          method: { type: 'string', enum: ['POST', 'PUT', 'PATCH', 'DELETE', 'GET'] },
+          path: { type: 'string', description: 'The route path with real ids filled in.' },
+          query: { type: 'object', additionalProperties: true },
+          body: { type: 'object', description: 'JSON body.', additionalProperties: true },
+          form: { type: 'object', description: 'Multipart form fields, for file-upload routes.', additionalProperties: true },
+        },
+        required: ['purpose', 'method', 'path'],
+        additionalProperties: false,
+      },
+    },
+  },
+  confirm: async args => {
+    const request = gatewayRequest(args, 'POST')
+    const verdict = classifyRequest(request.method, request.path)
+    if (verdict.tier === 'blocked') throw new Error(verdict.reason || 'That cannot be called.')
+    if (verdict.tier === 'read') throw new Error('That only reads. Call platform_read instead — it needs no approval.')
+
+    const entry = describeOperation(request.method, request.path)
+    const fields = [...describeFields(request.body), ...describeFields(request.form), ...describeFields(request.query)]
+    return {
+      title: str(args.purpose) || `${request.method} ${request.path}`,
+      preview: [
+        `Request: ${request.method} ${request.path}`,
+        ...(entry?.doc ? [`What this route does: ${entry.doc}`] : ['This route has no description on file — read the request carefully.']),
+        ...(fields.length > 0 ? ['With:', ...fields] : ['With no further details.']),
+      ],
+      warnings: [
+        ...verdict.warnings,
+        'The title above is the assistant’s own summary. The request lines are what will actually run.',
+      ],
+      confirmLabel: request.method === 'DELETE' ? 'Delete' : 'Run it',
+    } satisfies Omit<ConfirmRequest, 'token'>
+  },
+  run: async (args, ctx) => {
+    const request = gatewayRequest(args, 'POST')
+    // Classified again at run time: approval is for a write, never a way to
+    // reach something blocked.
+    const verdict = classifyRequest(request.method, request.path)
+    if (verdict.tier === 'blocked') throw new Error(verdict.reason || 'That cannot be called.')
+    return callPlatform(request, ctx)
+  },
+}
+
 // ── registry ────────────────────────────────────────────────────
 
 export const AGENT_TOOLS: Record<string, AgentTool> = Object.fromEntries(
@@ -1162,6 +1359,9 @@ export const AGENT_TOOLS: Record<string, AgentTool> = Object.fromEntries(
     messageGroup,
     addMember,
     createCertificates,
+    platformGuide,
+    platformRead,
+    platformAction,
   ].map(tool => [tool.name, tool]),
 )
 
