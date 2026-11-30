@@ -21,7 +21,8 @@ function pickMimeType(): string {
   return ''
 }
 
-export function useVoiceInput(onTranscript: (text: string) => void) {
+/** `pinned` is the language staff chose, or null to let the recording decide. */
+export function useVoiceInput(onTranscript: (text: string) => void, pinned: AgentLanguage | null = null) {
   const [state, setState] = useState<MicState>('idle')
   const [error, setError] = useState<string | null>(null)
   const recorder = useRef<MediaRecorder | null>(null)
@@ -29,9 +30,12 @@ export function useVoiceInput(onTranscript: (text: string) => void) {
   const stream = useRef<MediaStream | null>(null)
   const callback = useRef(onTranscript)
 
+  const pinnedLanguage = useRef(pinned)
+
   useEffect(() => {
     callback.current = onTranscript
-  }, [onTranscript])
+    pinnedLanguage.current = pinned
+  }, [onTranscript, pinned])
 
   const releaseMic = useCallback(() => {
     stream.current?.getTracks().forEach(track => track.stop())
@@ -47,6 +51,7 @@ export function useVoiceInput(onTranscript: (text: string) => void) {
     const form = new FormData()
     form.append('audio', blob, `speech.${extension}`)
     form.append('filename', `speech.${extension}`)
+    if (pinnedLanguage.current) form.append('language', pinnedLanguage.current)
     try {
       const response = await fetch('/api/agent/voice/transcribe', { method: 'POST', body: form })
       const data = await response.json().catch(() => ({}))

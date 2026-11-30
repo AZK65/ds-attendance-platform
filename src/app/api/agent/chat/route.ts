@@ -139,7 +139,7 @@ export async function POST(request: NextRequest) {
 
   // The system prompt carries the current time, so it is rebuilt each turn and
   // kept out of storage.
-  const conversation: LlmMessage[] = [{ role: 'system', content: buildAgentSystemPrompt() }, ...messages]
+  const conversation: LlmMessage[] = [{ role: 'system', content: buildAgentSystemPrompt(language) }, ...messages]
 
   if (!approval) {
     const said = text || 'Please look at what I attached.'
