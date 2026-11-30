@@ -19,13 +19,20 @@ import type {
   OpenRouterToolCall,
 } from './types'
 
-const MAX_TURNS = 8
+// Guide → read → read → act chains through the platform gateway take more
+// model turns than the purpose-built tools did.
+const MAX_TURNS = 14
 /** A pending confirmation is only good for this long. */
 export const CONFIRM_TTL_MS = 15 * 60 * 1000
 
 export type ToolRunContext = {
   /** Cookie header forwarded so tools that call internal routes stay authed. */
   cookie: string
+  /**
+   * Files attached to the turn being run. Tools refer to them as
+   * "$attachment:0" rather than the model re-typing megabytes of base64.
+   */
+  attachments: { name: string; kind: 'image' | 'pdf'; dataUrl: string }[]
   signal?: AbortSignal
 }
 

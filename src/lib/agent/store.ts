@@ -43,6 +43,28 @@ export async function loadChat(chatId: string): Promise<StoredChat | null> {
   }
 }
 
+const MAX_BLOB_CHARS = 1_500_000
+
+/**
+ * Serialises a list so it fits the column, dropping the OLDEST entries until
+ * it does. Slicing the JSON string instead would leave it unparseable and the
+ * whole chat would read back empty.
+ */
+function fitJson<T>(items: T[], keepFrom?: (item: T) => boolean): string {
+  let list = items
+  let json = JSON.stringify(list)
+  while (json.length > MAX_BLOB_CHARS && list.length > 1) {
+    list = list.slice(Math.max(1, Math.floor(list.length / 4)))
+    // A conversation must not resume on an orphaned tool result or reply.
+    if (keepFrom) {
+      const start = list.findIndex(keepFrom)
+      list = start > 0 ? list.slice(start) : list
+    }
+    json = JSON.stringify(list)
+  }
+  return json
+}
+
 export async function saveChat(
   chatId: string,
   patch: { steps?: AgentStep[]; messages?: LlmMessage[]; title?: string; language?: AgentLanguage },
@@ -50,8 +72,8 @@ export async function saveChat(
   await prisma.agentChat.update({
     where: { id: chatId },
     data: {
-      ...(patch.steps ? { steps: JSON.stringify(patch.steps).slice(0, 2_000_000) } : {}),
-      ...(patch.messages ? { messages: JSON.stringify(patch.messages).slice(0, 2_000_000) } : {}),
+      ...(patch.steps ? { steps: fitJson(patch.steps) } : {}),
+      ...(patch.messages ? { messages: fitJson(patch.messages, message => message.role === 'user') } : {}),
       ...(patch.title ? { title: patch.title.slice(0, 120) } : {}),
       ...(patch.language ? { language: patch.language } : {}),
     },
@@ -71,6 +93,8 @@ export async function deleteChat(chatId: string): Promise<void> {
   await prisma.agentChat.delete({ where: { id: chatId } }).catch(() => {})
 }
 
+export type StoredAttachment = { name: string; kind: 'image' | 'pdf'; dataUrl: string }
+
 export async function savePending(args: {
   token: string
   chatId: string
@@ -78,6 +102,7 @@ export async function savePending(args: {
   toolCallId: string
   args: Record<string, unknown>
   confirm: ConfirmRequest
+  attachments?: StoredAttachment[]
 }): Promise<void> {
   await prisma.agentPendingAction.create({
     data: {
@@ -87,6 +112,7 @@ export async function savePending(args: {
       toolCallId: args.toolCallId,
       args: JSON.stringify(args.args),
       confirm: JSON.stringify(args.confirm),
+      attachments: args.attachments && args.attachments.length > 0 ? JSON.stringify(args.attachments) : null,
       expiresAt: new Date(Date.now() + CONFIRM_TTL_MS),
     },
   })
@@ -98,6 +124,7 @@ export type ResolvedPending = {
   toolName: string
   toolCallId: string
   args: Record<string, unknown>
+  attachments: StoredAttachment[]
 }
 
 /**
@@ -134,11 +161,26 @@ export async function claimPending(
     parsedArgs = {}
   }
 
+  let attachments: StoredAttachment[] = []
+  try {
+    const value = row.attachments ? JSON.parse(row.attachments) : []
+    if (Array.isArray(value)) attachments = value
+  } catch {
+    attachments = []
+  }
+
+  // The bytes have done their job once the action is claimed; do not keep
+  // megabytes of someone's document in the table.
+  if (row.attachments) {
+    await prisma.agentPendingAction.update({ where: { token }, data: { attachments: null } }).catch(() => {})
+  }
+
   return {
     token: row.token,
     chatId: row.chatId,
     toolName: row.toolName,
     toolCallId: row.toolCallId,
     args: parsedArgs,
+    attachments,
   }
 }

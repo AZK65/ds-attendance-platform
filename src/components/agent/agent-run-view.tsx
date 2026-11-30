@@ -1,7 +1,7 @@
 'use client'
 
 import { AnimatePresence, motion } from 'motion/react'
-import { ArrowUpRight, Ban, Volume2, VolumeX } from 'lucide-react'
+import { ArrowUpRight, Ban, FileText, ImageIcon, Volume2, VolumeX } from 'lucide-react'
 import { ThinkingLoader } from '@/components/affectui/thinking-loader'
 import { ToolCallCard } from '@/components/affectui/tool-call-card'
 import { AgentDashboard } from './agent-dashboard'
@@ -22,6 +22,19 @@ function UserTurn({ step, rtl }: { step: Extract<AgentStep, { kind: 'user' }>; r
         className="max-w-[min(85%,520px)] rounded-2xl rounded-br-md bg-brand-red px-4 py-2.5 text-[14.5px] leading-[1.5] text-white"
       >
         {step.text}
+        {step.attachments && step.attachments.length > 0 ? (
+          <ul className="mt-2 flex flex-wrap gap-1.5" aria-label="Attached files">
+            {step.attachments.map((file, index) => (
+              <li
+                key={`${file.name}-${index}`}
+                className="inline-flex max-w-full items-center gap-1.5 rounded-md bg-white/15 px-2 py-1 text-[12px]"
+              >
+                {file.kind === 'image' ? <ImageIcon className="h-3 w-3 shrink-0" /> : <FileText className="h-3 w-3 shrink-0" />}
+                <span className="truncate">{file.name}</span>
+              </li>
+            ))}
+          </ul>
+        ) : null}
       </div>
     </div>
   )

@@ -25,6 +25,8 @@ import {
 import { listTheorySessions } from '@/lib/theory-progress'
 import { getWhatsAppState } from '@/lib/whatsapp/client'
 import { lookupStudents, listAssistantGroups } from '@/lib/assistant/lookup'
+import { countStudentsByDateRange, monthlyBreakdown } from '@/lib/external-db'
+import { computeStudentProgress, TOTAL_MODULES, TOTAL_SORTIES } from '@/lib/student-progress'
 import { certificateStudentMatches } from '@/lib/assistant/certificate-safety'
 import { POST as saveStudent } from '@/app/api/students/route'
 import { POST as nextCertificateNumber } from '@/app/api/certificate/next-number/route'
@@ -34,7 +36,18 @@ import { POST as groupSetupRoute } from '@/app/api/groups/[groupId]/setup/route'
 import { PUT as groupScheduleRoute } from '@/app/api/groups/[groupId]/schedule/route'
 import { POST as groupMessageRoute } from '@/app/api/groups/[groupId]/message/route'
 import { POST as groupMembersRoute } from '@/app/api/groups/[groupId]/members/route'
-import type { AgentTool, ToolRunContext } from './run'
+import type { AgentTool } from './run'
+import {
+  areaSummary,
+  callPlatform,
+  classifyRequest,
+  describeOperation,
+  guideForArea,
+  searchCatalog,
+  AREAS,
+  type GatewayRequest,
+  type HttpMethod,
+} from './platform-api'
 import type { ConfirmRequest } from './types'
 
 // ── plumbing ────────────────────────────────────────────────────
@@ -96,6 +109,33 @@ function strList(value: unknown): string[] {
   return Array.isArray(value) ? value.map(entry => str(entry)).filter(Boolean) : []
 }
 
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
+
+/**
+ * Turns an optional since/until pair into a half-open [start, end) range.
+ * `until` is exclusive so "this month" does not silently drop today's rows.
+ * Returns null when neither bound is usable, meaning "all time".
+ */
+function dateRange(
+  since: unknown,
+  until: unknown,
+): { start: Date; end: Date; sinceLabel: string; untilLabel: string } | null {
+  const from = str(since)
+  const to = str(until)
+  if (!ISO_DATE.test(from) && !ISO_DATE.test(to)) return null
+
+  const start = ISO_DATE.test(from) ? new Date(`${from}T00:00:00`) : new Date(0)
+  const end = ISO_DATE.test(to) ? new Date(`${to}T00:00:00`) : new Date(Date.now() + 86_400_000)
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end <= start) return null
+
+  return {
+    start,
+    end,
+    sinceLabel: start.toISOString().slice(0, 10),
+    untilLabel: end.toISOString().slice(0, 10),
+  }
+}
+
 function vehicle(value: unknown): 'car' | 'truck' {
   // Mirrors src/app/api/groups/create/route.ts — anything not 'truck' is car.
   return str(value).toLowerCase() === 'truck' ? 'truck' : 'car'
@@ -127,7 +167,8 @@ const findStudents: AgentTool = {
   },
   run: async args => {
     const results = await lookupStudents(str(args.query))
-    return { count: results.length, students: results.map(({ image, ...rest }) => rest) }
+    // Profile photos are base64 and would only burn tokens; the model gets the rest.
+    return { count: results.length, students: results.map(student => ({ ...student, image: undefined })) }
   },
 }
 
@@ -186,7 +227,7 @@ const studentDetail: AgentTool = {
     function: {
       name: 'get_student_detail',
       description:
-        'For one named student: their saved app profile, their active invoices and their upcoming and recent classes. Use after find_students has given you an exact name and phone.',
+        'For one named student: where they stand in the program (theory modules done of 12, road classes done / booked / not yet booked of 15), their saved app profile, their active invoices and their next calendar events. This is the tool for "how many classes does X have left". Use after find_students has given you an exact name and phone.',
       parameters: {
         type: 'object',
         properties: {
@@ -218,14 +259,48 @@ const studentDetail: AgentTool = {
       }),
       loadStudentCalendarHistory({ studentName: name, phone }).catch(() => []),
     ])
+
+    // Same implementation the student booking portal uses, so staff and
+    // students are never told two different numbers. Looks 180 days ahead so
+    // classes that are booked but not yet taken count as "booked".
+    const progressRow: Record<string, unknown> & { name: string } = local
+      ? (local as unknown as Record<string, unknown> & { name: string })
+      : { name }
+    const progress = await computeStudentProgress(progressRow, (local?.phone || phone).replace(/\D/g, ''), {
+      lookaheadDays: 180,
+    }).catch(() => null)
+
     const today = new Date().toISOString().slice(0, 10)
+    const theoryDone = progress?.theoryCompleted ?? []
     return {
+      program: progress
+        ? {
+            explanation:
+              'Class 5 is 12 theory modules plus 15 in-car road classes. On the calendar a road class is called "Session N". Classes left = theory remaining + road classes not yet completed.',
+            theory: {
+              total: TOTAL_MODULES,
+              completed: theoryDone,
+              remaining: Array.from({ length: TOTAL_MODULES }, (_, i) => i + 1).filter(n => !theoryDone.includes(n)),
+            },
+            roadClasses: {
+              total: TOTAL_SORTIES,
+              completed: progress.completed,
+              bookedNotYetTaken: progress.scheduled.map(n => ({ number: n, when: progress.sortieUpcomingDates[n] ?? null })),
+              notYetBooked: progress.remaining,
+            },
+            caveat: local
+              ? 'Completion is the union of the saved profile and the calendar; reaching road class N counts every lower one as done.'
+              : 'No saved profile matched, so this is from the calendar alone and theory may be under-counted.',
+          }
+        : { unavailable: 'Progress could not be computed.' },
       profile: local
         ? { id: local.id, name: local.name, phone: local.phone, email: local.email, licenceNumber: local.licenceNumber }
         : null,
       invoices,
-      upcomingClasses: classes.filter(event => event.start_dt.slice(0, 10) >= today).slice(0, 5),
-      recentClasses: classes.filter(event => event.start_dt.slice(0, 10) < today).slice(-5),
+      nextCalendarEvents: classes
+        .filter(event => event.start_dt.slice(0, 10) >= today)
+        .slice(0, 5)
+        .map(event => ({ title: event.title, start: event.start_dt })),
     }
   },
 }
@@ -239,7 +314,7 @@ const businessSummary: AgentTool = {
     function: {
       name: 'get_business_summary',
       description:
-        'Aggregate business figures. Ask only for the domains you need — each one is a separate database read. Amounts are CAD. Deleted invoices are always excluded.',
+        'Aggregate business figures. Ask only for the domains you need — each one is a separate database read. Amounts are CAD. Deleted invoices are always excluded. Pass since/until to limit the invoice figures to a period; without them the invoice numbers are all-time, so say so rather than calling them recent.',
       parameters: {
         type: 'object',
         properties: {
@@ -248,6 +323,8 @@ const businessSummary: AgentTool = {
             description: 'Which figures to pull.',
             items: { type: 'string', enum: ['invoices', 'groups', 'certificates', 'attendance', 'messages', 'pricing'] },
           },
+          since: { type: 'string', description: 'Inclusive start date, YYYY-MM-DD. Applies to the invoice figures only.' },
+          until: { type: 'string', description: 'Exclusive end date, YYYY-MM-DD. Applies to the invoice figures only.' },
         },
         required: ['domains'],
         additionalProperties: false,
@@ -257,21 +334,34 @@ const businessSummary: AgentTool = {
   run: async args => {
     const domains = new Set(strList(args.domains))
     const out: Record<string, unknown> = {}
+    const period = dateRange(args.since, args.until)
 
     if (domains.has('invoices')) {
-      const [total, paid, unpaid, paidSum, unpaidSum] = await Promise.all([
-        prisma.invoice.count({ where: activeInvoiceWhere }),
-        prisma.invoice.count({ where: { ...activeInvoiceWhere, paymentStatus: 'paid' } }),
-        prisma.invoice.count({ where: { ...activeInvoiceWhere, paymentStatus: 'unpaid' } }),
-        prisma.invoice.aggregate({ where: { ...activeInvoiceWhere, paymentStatus: 'paid' }, _sum: { total: true } }),
-        prisma.invoice.aggregate({ where: { ...activeInvoiceWhere, paymentStatus: 'unpaid' }, _sum: { total: true } }),
+      const where = {
+        ...activeInvoiceWhere,
+        ...(period ? { createdAt: { gte: period.start, lt: period.end } } : {}),
+      }
+      // Grouped rather than two hard-coded counts: paymentStatus is also
+      // 'refunded', and counting only paid + unpaid silently drops those and
+      // makes "nothing outstanding" look true when it is just unmeasured.
+      const [byStatus, overall] = await Promise.all([
+        prisma.invoice.groupBy({ by: ['paymentStatus'], where, _count: true, _sum: { total: true } }),
+        prisma.invoice.aggregate({ where, _count: true, _sum: { total: true } }),
       ])
+      const statuses = Object.fromEntries(
+        byStatus.map(row => [
+          row.paymentStatus,
+          { count: row._count, totalCad: row._sum.total ?? 0 },
+        ]),
+      )
       out.invoices = {
-        total,
-        paid,
-        unpaid,
-        collectedCad: paidSum._sum.total ?? 0,
-        outstandingCad: unpaidSum._sum.total ?? 0,
+        period: period ? { since: period.sinceLabel, until: period.untilLabel } : 'all time',
+        total: overall._count,
+        totalValueCad: overall._sum.total ?? 0,
+        byStatus: statuses,
+        collectedCad: statuses.paid?.totalCad ?? 0,
+        outstandingCad: statuses.unpaid?.totalCad ?? 0,
+        refundedCad: statuses.refunded?.totalCad ?? 0,
       }
     }
 
@@ -321,6 +411,84 @@ const businessSummary: AgentTool = {
     }
 
     return out
+  },
+}
+
+const registrations: AgentTool = {
+  name: 'get_registrations',
+  icon: 'user',
+  summary: args => {
+    const period = dateRange(args.since, args.until)
+    return period ? `Counted registrations ${period.sinceLabel} to ${period.untilLabel}` : 'Counted registrations'
+  },
+  schema: {
+    type: 'function',
+    function: {
+      name: 'get_registrations',
+      description:
+        'How many students registered in a period. Covers two different things, so read both before answering: the school roster (a student record created in the school database — this is what "registrations" normally means) and the online sign-up funnel from the public form, which has people who started but never finished. Always pass a date range; work the dates out yourself from the current Montreal date in your instructions, and say which range you used.',
+      parameters: {
+        type: 'object',
+        properties: {
+          since: { type: 'string', description: 'Inclusive start date, YYYY-MM-DD.' },
+          until: { type: 'string', description: 'Exclusive end date, YYYY-MM-DD. Use tomorrow to include today.' },
+          monthly: { type: 'boolean', description: 'Also break the roster count down by month. Use for trends over several months.' },
+        },
+        required: ['since', 'until'],
+        additionalProperties: false,
+      },
+    },
+  },
+  run: async args => {
+    const period = dateRange(args.since, args.until)
+    if (!period) throw new Error('Give a valid since and until as YYYY-MM-DD, with until after since.')
+    const since = period.sinceLabel
+    const until = period.untilLabel
+
+    // The school roster lives in MySQL behind an SSH tunnel in dev, so it can
+    // be unreachable while the rest of the app is fine. Degrade to a stated
+    // null rather than failing the whole answer.
+    const roster = await countStudentsByDateRange(since, until)
+      .then(rows => {
+        const row = rows[0] as { total?: number; earliest?: unknown; latest?: unknown } | undefined
+        return {
+          count: Number(row?.total ?? 0),
+          earliest: row?.earliest ? String(row.earliest) : null,
+          latest: row?.latest ? String(row.latest) : null,
+        }
+      })
+      .catch(() => null)
+
+    const months = args.monthly === true
+      ? await monthlyBreakdown(since, until)
+          .then(rows => rows.map(row => ({ month: String(row.month), count: Number(row.count) })))
+          .catch(() => null)
+      : undefined
+
+    const funnel = await prisma.studentRegistration
+      .groupBy({
+        by: ['status'],
+        where: { createdAt: { gte: period.start, lt: period.end } },
+        _count: true,
+      })
+      .then(rows => Object.fromEntries(rows.map(row => [row.status, row._count])))
+      .catch(() => null)
+
+    return {
+      period: { since, until },
+      schoolRoster:
+        roster === null
+          ? { unavailable: 'The school database could not be reached, so the roster count is unknown.' }
+          : roster,
+      ...(months !== undefined ? { byMonth: months } : {}),
+      onlineSignUps:
+        funnel === null
+          ? { unavailable: 'The sign-up table could not be read.' }
+          : {
+              byStatus: funnel,
+              note: 'draft = started the public form and never finished. confirmed/submitted are completed sign-ups.',
+            },
+    }
   },
 }
 
@@ -417,9 +585,9 @@ const previewSchedule: AgentTool = {
     const dates: { moduleNumber: number; date: string }[] = []
     const cursor = new Date(`${startDate}T12:00:00`)
     for (let index = 0; index < Math.max(1, Math.min(12, weeks)); index += 1) {
-      const module = moduleNumber + index
-      if (module > 12) break
-      dates.push({ moduleNumber: module, date: cursor.toISOString().slice(0, 10) })
+      const nextModule = moduleNumber + index
+      if (nextModule > 12) break
+      dates.push({ moduleNumber: nextModule, date: cursor.toISOString().slice(0, 10) })
       cursor.setDate(cursor.getDate() + 7)
     }
     return { vehicleType: 'car', startModule: moduleNumber, classCount: dates.length, classes: dates }
@@ -987,6 +1155,192 @@ const createCertificates: AgentTool = {
   },
 }
 
+// ── the whole platform ──────────────────────────────────────────
+//
+// Everything above is hand-built for the questions and actions that come up
+// daily, with previews written for each. These three tools cover the rest:
+// every other screen of the platform, through the same API the screens use.
+
+const HTTP_METHODS: HttpMethod[] = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE']
+
+function gatewayRequest(args: Record<string, unknown>, fallbackMethod: HttpMethod): GatewayRequest {
+  const method = (HTTP_METHODS as string[]).includes(str(args.method).toUpperCase())
+    ? (str(args.method).toUpperCase() as HttpMethod)
+    : fallbackMethod
+  const object = (value: unknown) =>
+    value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined
+  return {
+    method,
+    path: str(args.path),
+    query: object(args.query),
+    body: args.body === undefined || args.body === null ? undefined : args.body,
+    form: object(args.form),
+  }
+}
+
+/** Arguments as a person would read them: one line each, long values cut. */
+function describeFields(value: unknown): string[] {
+  if (!value || typeof value !== 'object') return []
+  return Object.entries(value as Record<string, unknown>)
+    .slice(0, 14)
+    .map(([key, entry]) => {
+      const text = typeof entry === 'string' ? entry : JSON.stringify(entry)
+      const shown =
+        typeof entry === 'string' && /^\$attachment/.test(entry)
+          ? 'the attached file'
+          : (text ?? '').length > 160
+            ? `${(text ?? '').slice(0, 160)}…`
+            : text
+      return `${key}: ${shown}`
+    })
+}
+
+const platformGuide: AgentTool = {
+  name: 'platform_api_guide',
+  icon: 'search',
+  summary: args =>
+    str(args.search)
+      ? `Searched the platform for "${str(args.search)}"`
+      : str(args.area)
+        ? `Looked up what the platform can do with ${str(args.area)}`
+        : 'Listed the platform areas',
+  schema: {
+    type: 'function',
+    function: {
+      name: 'platform_api_guide',
+      description:
+        'The map of everything the platform can do. Call with no arguments to list the areas. Call with an area to get every operation in it: method, path, what it does, the fields it reads, and whether it is "read" (use platform_read), "write" (use platform_action — a person approves it) or "blocked". Call with search to find operations by keyword across all areas. Always look an operation up here before calling it — do not guess paths or field names.',
+      parameters: {
+        type: 'object',
+        properties: {
+          area: { type: 'string', description: `One of: ${Object.keys(AREAS).join(', ')}.` },
+          search: { type: 'string', description: 'Keyword to find across every area, e.g. "refund", "signature", "reminder".' },
+        },
+        additionalProperties: false,
+      },
+    },
+  },
+  run: async args => {
+    const search = str(args.search)
+    if (search) {
+      const matches = searchCatalog(search)
+      return { search, count: matches.length, operations: matches }
+    }
+    const area = str(args.area)
+    if (!area || !(area in AREAS)) {
+      return {
+        ...(area ? { unknownArea: area } : {}),
+        areas: areaSummary(),
+        next: 'Call again with one of these areas to see its operations.',
+      }
+    }
+    return {
+      area,
+      about: AREAS[area],
+      operations: guideForArea(area),
+      pathParams: 'Replace [bracketed] segments with real ids, e.g. /api/invoice/[id] → /api/invoice/clx123.',
+    }
+  },
+}
+
+const platformRead: AgentTool = {
+  name: 'platform_read',
+  icon: 'search',
+  summary: args => {
+    const request = gatewayRequest(args, 'GET')
+    const entry = describeOperation(request.method, request.path)
+    return entry?.doc ? `${request.method} ${request.path} — ${entry.doc.slice(0, 90)}` : `${request.method} ${request.path}`
+  },
+  schema: {
+    type: 'function',
+    function: {
+      name: 'platform_read',
+      description:
+        'Read anything on the platform: any operation platform_api_guide marks "read". Runs immediately and changes nothing. Use it for every screen the purpose-built tools do not cover — invoices lists, leads, inbox chats, registrations, kiosks, LMS, Zoom, settings, message logs, and so on. Also runs the read-only helpers that take a POST, such as OCR: to read an attached licence or attendance sheet, POST /api/ocr with body {"licenceImage": "$attachment:0"} (or attendanceImage / combinedImage). "$attachment:N" stands for the N-th file attached to the current message.',
+      parameters: {
+        type: 'object',
+        properties: {
+          path: { type: 'string', description: 'The route path with real ids filled in, e.g. /api/invoice/list.' },
+          method: { type: 'string', enum: ['GET', 'POST'], description: 'GET unless the guide lists the read as a POST.' },
+          query: { type: 'object', description: 'Query-string parameters.', additionalProperties: true },
+          body: { type: 'object', description: 'JSON body, for read-only POSTs only.', additionalProperties: true },
+        },
+        required: ['path'],
+        additionalProperties: false,
+      },
+    },
+  },
+  run: async (args, ctx) => {
+    const request = gatewayRequest(args, 'GET')
+    const verdict = classifyRequest(request.method, request.path)
+    if (verdict.tier === 'blocked') throw new Error(verdict.reason || 'That cannot be called.')
+    if (verdict.tier !== 'read') {
+      throw new Error(`${request.method} ${request.path} changes something, so it needs approval. Call platform_action instead.`)
+    }
+    return callPlatform(request, ctx)
+  },
+}
+
+const platformAction: AgentTool = {
+  name: 'platform_action',
+  icon: 'wrench',
+  summary: args => {
+    const request = gatewayRequest(args, 'POST')
+    return str(args.purpose) || `${request.method} ${request.path}`
+  },
+  schema: {
+    type: 'function',
+    function: {
+      name: 'platform_action',
+      description:
+        'Do anything on the platform that changes something: any operation platform_api_guide marks "write". The staff member is shown the exact request and must approve it before it runs. Prefer a purpose-built tool when one exists (create_group, schedule_group_classes, move_class, send_group_message, add_group_member, create_certificates) — their confirmation cards are clearer. Look the operation up in platform_api_guide first, fill in real ids from earlier reads, and send only fields the guide lists. Use "$attachment:N" as a value to send the N-th attached file (in body for routes that take a data URL, in form for file uploads).',
+      parameters: {
+        type: 'object',
+        properties: {
+          purpose: { type: 'string', description: 'One plain sentence, in the staff member’s language, saying what this does and to whom. Shown on the approval card.' },
+          method: { type: 'string', enum: ['POST', 'PUT', 'PATCH', 'DELETE', 'GET'] },
+          path: { type: 'string', description: 'The route path with real ids filled in.' },
+          query: { type: 'object', additionalProperties: true },
+          body: { type: 'object', description: 'JSON body.', additionalProperties: true },
+          form: { type: 'object', description: 'Multipart form fields, for file-upload routes.', additionalProperties: true },
+        },
+        required: ['purpose', 'method', 'path'],
+        additionalProperties: false,
+      },
+    },
+  },
+  confirm: async args => {
+    const request = gatewayRequest(args, 'POST')
+    const verdict = classifyRequest(request.method, request.path)
+    if (verdict.tier === 'blocked') throw new Error(verdict.reason || 'That cannot be called.')
+    if (verdict.tier === 'read') throw new Error('That only reads. Call platform_read instead — it needs no approval.')
+
+    const entry = describeOperation(request.method, request.path)
+    const fields = [...describeFields(request.body), ...describeFields(request.form), ...describeFields(request.query)]
+    return {
+      title: str(args.purpose) || `${request.method} ${request.path}`,
+      preview: [
+        `Request: ${request.method} ${request.path}`,
+        ...(entry?.doc ? [`What this route does: ${entry.doc}`] : ['This route has no description on file — read the request carefully.']),
+        ...(fields.length > 0 ? ['With:', ...fields] : ['With no further details.']),
+      ],
+      warnings: [
+        ...verdict.warnings,
+        'The title above is the assistant’s own summary. The request lines are what will actually run.',
+      ],
+      confirmLabel: request.method === 'DELETE' ? 'Delete' : 'Run it',
+    } satisfies Omit<ConfirmRequest, 'token'>
+  },
+  run: async (args, ctx) => {
+    const request = gatewayRequest(args, 'POST')
+    // Classified again at run time: approval is for a write, never a way to
+    // reach something blocked.
+    const verdict = classifyRequest(request.method, request.path)
+    if (verdict.tier === 'blocked') throw new Error(verdict.reason || 'That cannot be called.')
+    return callPlatform(request, ctx)
+  },
+}
+
 // ── registry ────────────────────────────────────────────────────
 
 export const AGENT_TOOLS: Record<string, AgentTool> = Object.fromEntries(
@@ -996,6 +1350,7 @@ export const AGENT_TOOLS: Record<string, AgentTool> = Object.fromEntries(
     groupSchedule,
     studentDetail,
     businessSummary,
+    registrations,
     previewSchedule,
     renderDashboard,
     createGroup,
@@ -1004,6 +1359,9 @@ export const AGENT_TOOLS: Record<string, AgentTool> = Object.fromEntries(
     messageGroup,
     addMember,
     createCertificates,
+    platformGuide,
+    platformRead,
+    platformAction,
   ].map(tool => [tool.name, tool]),
 )
 

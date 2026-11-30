@@ -106,15 +106,15 @@ export function useVoiceInput(onTranscript: (text: string) => void) {
 const SPEAK_PREFERENCE_KEY = 'qazi:agent:speak'
 
 export function useSpokenReply() {
-  const [enabled, setEnabled] = useState(false)
+  // Read once on first render. The composer only mounts in the browser after
+  // hydration, so there is no server render for this to disagree with.
+  const [enabled, setEnabled] = useState(
+    () => typeof window !== 'undefined' && window.localStorage.getItem(SPEAK_PREFERENCE_KEY) === '1',
+  )
   const [speaking, setSpeaking] = useState(false)
   const [note, setNote] = useState<string | null>(null)
   const audio = useRef<HTMLAudioElement | null>(null)
   const url = useRef<string | null>(null)
-
-  useEffect(() => {
-    setEnabled(window.localStorage.getItem(SPEAK_PREFERENCE_KEY) === '1')
-  }, [])
 
   const cleanup = useCallback(() => {
     audio.current?.pause()
