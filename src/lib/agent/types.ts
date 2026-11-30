@@ -41,8 +41,11 @@ export type DashboardSpec = {
   charts?: DashboardChart[]
 }
 
+/** What the transcript remembers about a file — never its bytes. */
+export type AgentAttachment = { name: string; kind: 'image' | 'pdf' }
+
 export type AgentStep =
-  | { id: string; kind: 'user'; text: string }
+  | { id: string; kind: 'user'; text: string; attachments?: AgentAttachment[] }
   | { id: string; kind: 'thinking'; phases: string[]; done: boolean; startedAt: number }
   | {
       id: string
@@ -96,9 +99,16 @@ export type OpenRouterToolCall = {
   function: { name: string; arguments: string }
 }
 
+export type LlmContentPart =
+  | { type: 'text'; text: string }
+  | { type: 'image_url'; image_url: { url: string } }
+  | { type: 'file'; file: { filename: string; file_data: string } }
+
 export type LlmMessage =
   | { role: 'system'; content: string }
-  | { role: 'user'; content: string }
+  // Parts only while a turn with attachments is running; stored history is
+  // always plain text (see stripAttachments in the chat route).
+  | { role: 'user'; content: string | LlmContentPart[] }
   | { role: 'assistant'; content: string | null; tool_calls?: OpenRouterToolCall[] }
   | { role: 'tool'; tool_call_id: string; name: string; content: string }
 

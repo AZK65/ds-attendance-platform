@@ -26,6 +26,7 @@ import { listTheorySessions } from '@/lib/theory-progress'
 import { getWhatsAppState } from '@/lib/whatsapp/client'
 import { lookupStudents, listAssistantGroups } from '@/lib/assistant/lookup'
 import { countStudentsByDateRange, monthlyBreakdown } from '@/lib/external-db'
+import { computeStudentProgress, TOTAL_MODULES, TOTAL_SORTIES } from '@/lib/student-progress'
 import { certificateStudentMatches } from '@/lib/assistant/certificate-safety'
 import { POST as saveStudent } from '@/app/api/students/route'
 import { POST as nextCertificateNumber } from '@/app/api/certificate/next-number/route'
@@ -35,7 +36,7 @@ import { POST as groupSetupRoute } from '@/app/api/groups/[groupId]/setup/route'
 import { PUT as groupScheduleRoute } from '@/app/api/groups/[groupId]/schedule/route'
 import { POST as groupMessageRoute } from '@/app/api/groups/[groupId]/message/route'
 import { POST as groupMembersRoute } from '@/app/api/groups/[groupId]/members/route'
-import type { AgentTool, ToolRunContext } from './run'
+import type { AgentTool } from './run'
 import type { ConfirmRequest } from './types'
 
 // ── plumbing ────────────────────────────────────────────────────
@@ -155,7 +156,8 @@ const findStudents: AgentTool = {
   },
   run: async args => {
     const results = await lookupStudents(str(args.query))
-    return { count: results.length, students: results.map(({ image, ...rest }) => rest) }
+    // Profile photos are base64 and would only burn tokens; the model gets the rest.
+    return { count: results.length, students: results.map(student => ({ ...student, image: undefined })) }
   },
 }
 
@@ -214,7 +216,7 @@ const studentDetail: AgentTool = {
     function: {
       name: 'get_student_detail',
       description:
-        'For one named student: their saved app profile, their active invoices and their upcoming and recent classes. Use after find_students has given you an exact name and phone.',
+        'For one named student: where they stand in the program (theory modules done of 12, road classes done / booked / not yet booked of 15), their saved app profile, their active invoices and their next calendar events. This is the tool for "how many classes does X have left". Use after find_students has given you an exact name and phone.',
       parameters: {
         type: 'object',
         properties: {
@@ -246,14 +248,48 @@ const studentDetail: AgentTool = {
       }),
       loadStudentCalendarHistory({ studentName: name, phone }).catch(() => []),
     ])
+
+    // Same implementation the student booking portal uses, so staff and
+    // students are never told two different numbers. Looks 180 days ahead so
+    // classes that are booked but not yet taken count as "booked".
+    const progressRow: Record<string, unknown> & { name: string } = local
+      ? (local as unknown as Record<string, unknown> & { name: string })
+      : { name }
+    const progress = await computeStudentProgress(progressRow, (local?.phone || phone).replace(/\D/g, ''), {
+      lookaheadDays: 180,
+    }).catch(() => null)
+
     const today = new Date().toISOString().slice(0, 10)
+    const theoryDone = progress?.theoryCompleted ?? []
     return {
+      program: progress
+        ? {
+            explanation:
+              'Class 5 is 12 theory modules plus 15 in-car road classes. On the calendar a road class is called "Session N". Classes left = theory remaining + road classes not yet completed.',
+            theory: {
+              total: TOTAL_MODULES,
+              completed: theoryDone,
+              remaining: Array.from({ length: TOTAL_MODULES }, (_, i) => i + 1).filter(n => !theoryDone.includes(n)),
+            },
+            roadClasses: {
+              total: TOTAL_SORTIES,
+              completed: progress.completed,
+              bookedNotYetTaken: progress.scheduled.map(n => ({ number: n, when: progress.sortieUpcomingDates[n] ?? null })),
+              notYetBooked: progress.remaining,
+            },
+            caveat: local
+              ? 'Completion is the union of the saved profile and the calendar; reaching road class N counts every lower one as done.'
+              : 'No saved profile matched, so this is from the calendar alone and theory may be under-counted.',
+          }
+        : { unavailable: 'Progress could not be computed.' },
       profile: local
         ? { id: local.id, name: local.name, phone: local.phone, email: local.email, licenceNumber: local.licenceNumber }
         : null,
       invoices,
-      upcomingClasses: classes.filter(event => event.start_dt.slice(0, 10) >= today).slice(0, 5),
-      recentClasses: classes.filter(event => event.start_dt.slice(0, 10) < today).slice(-5),
+      nextCalendarEvents: classes
+        .filter(event => event.start_dt.slice(0, 10) >= today)
+        .slice(0, 5)
+        .map(event => ({ title: event.title, start: event.start_dt })),
     }
   },
 }
@@ -538,9 +574,9 @@ const previewSchedule: AgentTool = {
     const dates: { moduleNumber: number; date: string }[] = []
     const cursor = new Date(`${startDate}T12:00:00`)
     for (let index = 0; index < Math.max(1, Math.min(12, weeks)); index += 1) {
-      const module = moduleNumber + index
-      if (module > 12) break
-      dates.push({ moduleNumber: module, date: cursor.toISOString().slice(0, 10) })
+      const nextModule = moduleNumber + index
+      if (nextModule > 12) break
+      dates.push({ moduleNumber: nextModule, date: cursor.toISOString().slice(0, 10) })
       cursor.setDate(cursor.getDate() + 7)
     }
     return { vehicleType: 'car', startModule: moduleNumber, classCount: dates.length, classes: dates }

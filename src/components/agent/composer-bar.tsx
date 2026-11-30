@@ -2,9 +2,10 @@
 
 import { useEffect, useRef } from 'react'
 import { motion } from 'motion/react'
-import { ArrowUp, Loader2, Mic, Square, Volume2, VolumeX } from 'lucide-react'
+import { ArrowUp, FileText, Loader2, Mic, Paperclip, Square, Volume2, VolumeX, X } from 'lucide-react'
 import { AGENT_LANGUAGES, RTL_LANGUAGES, type AgentLanguage } from '@/lib/agent/types'
 import type { MicState } from './use-voice'
+import type { PendingAttachment } from './use-agent-run'
 
 export const COMPOSER_LAYOUT_ID = 'qazi-agent-composer-bar'
 
@@ -24,6 +25,9 @@ export function ComposerBar({
   onSpeakToggle,
   language,
   onLanguageChange,
+  attachments,
+  onAddFiles,
+  onRemoveAttachment,
   autoFocus = false,
   placeholder,
 }: {
@@ -38,10 +42,14 @@ export function ComposerBar({
   onSpeakToggle: () => void
   language: AgentLanguage
   onLanguageChange: (language: AgentLanguage) => void
+  attachments: PendingAttachment[]
+  onAddFiles: (files: File[]) => void
+  onRemoveAttachment: (index: number) => void
   autoFocus?: boolean
   placeholder?: string
 }) {
   const field = useRef<HTMLTextAreaElement>(null)
+  const picker = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
     if (autoFocus) field.current?.focus()
@@ -65,12 +73,70 @@ export function ComposerBar({
       transition={SPRING}
       className="rounded-2xl border border-border bg-card shadow-lg shadow-black/5 dark:shadow-black/40"
     >
+      {attachments.length > 0 ? (
+        <ul className="flex flex-wrap gap-2 px-3 pt-3" aria-label="Attached files">
+          {attachments.map((file, index) => (
+            <li
+              key={`${file.name}-${index}`}
+              className="flex items-center gap-2 rounded-lg border border-border bg-muted/60 py-1 pl-1 pr-1.5 text-[12.5px] text-card-foreground"
+            >
+              {file.kind === 'image' ? (
+                // eslint-disable-next-line @next/next/no-img-element -- a local data URL preview, not a served asset
+                <img src={file.dataUrl} alt="" className="h-8 w-8 rounded-md object-cover" />
+              ) : (
+                <span className="inline-flex h-8 w-8 items-center justify-center rounded-md bg-background text-brand-red">
+                  <FileText className="h-4 w-4" />
+                </span>
+              )}
+              <span className="max-w-[160px] truncate">{file.name}</span>
+              <button
+                type="button"
+                onClick={() => onRemoveAttachment(index)}
+                aria-label={`Remove ${file.name}`}
+                className="inline-flex h-5 w-5 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-background hover:text-brand-red focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-red"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+
       <div className="flex items-end gap-2 p-2">
+        <input
+          ref={picker}
+          type="file"
+          accept="image/png,image/jpeg,image/webp,image/gif,application/pdf"
+          multiple
+          className="hidden"
+          onChange={event => {
+            const files = Array.from(event.target.files || [])
+            if (files.length > 0) onAddFiles(files)
+            // Reset so picking the same file twice in a row still fires.
+            event.target.value = ''
+          }}
+        />
+        <button
+          type="button"
+          onClick={() => picker.current?.click()}
+          aria-label="Attach an image or PDF"
+          className="mb-0.5 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors duration-200 hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-red"
+        >
+          <Paperclip className="h-4 w-4" />
+        </button>
         <textarea
           ref={field}
           value={value}
           dir={rtl ? 'rtl' : 'ltr'}
           onChange={event => onChange(event.target.value)}
+          onPaste={event => {
+            // A screenshot on the clipboard attaches instead of pasting nothing.
+            const files = Array.from(event.clipboardData.files || [])
+            if (files.length > 0) {
+              event.preventDefault()
+              onAddFiles(files)
+            }
+          }}
           onKeyDown={event => {
             if (event.key === 'Enter' && !event.shiftKey) {
               event.preventDefault()
@@ -129,7 +195,7 @@ export function ComposerBar({
           <button
             type="button"
             onClick={busy ? onStop : onSubmit}
-            disabled={!busy && !value.trim()}
+            disabled={!busy && !value.trim() && attachments.length === 0}
             aria-label={busy ? 'Stop' : 'Send'}
             className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-brand-red text-white transition-all duration-200 hover:bg-brand-red-600 active:scale-[0.96] disabled:cursor-not-allowed disabled:opacity-35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-red focus-visible:ring-offset-2 focus-visible:ring-offset-card"
           >

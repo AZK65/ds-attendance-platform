@@ -1,15 +1,17 @@
 'use client'
 
-import { useEffect, useRef } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
-import { AlertCircle, MessageSquarePlus, Sparkles, Trash2, X } from 'lucide-react'
+import { AlertCircle, MessageSquarePlus, PanelLeftClose, PanelLeftOpen, Sparkles, Trash2, X } from 'lucide-react'
 import { ComposerBar } from './composer-bar'
 import { AgentRunView } from './agent-run-view'
-import type { ChatSummary } from './use-agent-run'
+import type { ChatSummary, PendingAttachment } from './use-agent-run'
 import type { AgentLanguage, AgentRunState } from '@/lib/agent/types'
 import type { MicState } from './use-voice'
 
 const EASE = [0.22, 1, 0.36, 1] as const
+const SIDEBAR_KEY = 'qazi:agent:sidebar'
+const SIDEBAR_WIDTH = 256
 
 function timeAgo(value: string): string {
   const then = new Date(value).getTime()
@@ -40,6 +42,9 @@ export function AgentWorkspace({
   onMicToggle,
   onSpeakToggle,
   onLanguageChange,
+  attachments,
+  onAddFiles,
+  onRemoveAttachment,
   onSpeak,
   onStopSpeaking,
   onDecide,
@@ -66,6 +71,9 @@ export function AgentWorkspace({
   onMicToggle: () => void
   onSpeakToggle: () => void
   onLanguageChange: (language: AgentLanguage) => void
+  attachments: PendingAttachment[]
+  onAddFiles: (files: File[]) => void
+  onRemoveAttachment: (index: number) => void
   onSpeak: (text: string) => void
   onStopSpeaking: () => void
   onDecide: (token: string, decision: 'approved' | 'rejected') => void
@@ -75,6 +83,31 @@ export function AgentWorkspace({
   onClose: () => void
 }) {
   const bottom = useRef<HTMLDivElement>(null)
+
+  // Open by default on a wide screen, closed on a phone where it would cover
+  // the transcript. The choice is remembered on desktop.
+  const [sidebarOpen, setSidebarOpen] = useState(false)
+  const [narrow, setNarrow] = useState(false)
+  useEffect(() => {
+    const media = window.matchMedia('(max-width: 767px)')
+    const sync = () => {
+      setNarrow(media.matches)
+      setSidebarOpen(media.matches ? false : window.localStorage.getItem(SIDEBAR_KEY) !== '0')
+    }
+    sync()
+    media.addEventListener('change', sync)
+    return () => media.removeEventListener('change', sync)
+  }, [])
+
+  const toggleSidebar = useCallback(() => {
+    setSidebarOpen(previous => {
+      const next = !previous
+      if (!window.matchMedia('(max-width: 767px)').matches) {
+        window.localStorage.setItem(SIDEBAR_KEY, next ? '1' : '0')
+      }
+      return next
+    })
+  }, [])
 
   // Escape to close, and keep the page behind from scrolling.
   useEffect(() => {
@@ -119,53 +152,98 @@ export function AgentWorkspace({
           paddingBottom: 'env(safe-area-inset-bottom)',
         }}
       >
-        {/* History: a column, not an overlay — picking a chat must never
-            cover the transcript you picked it to read. */}
-        <aside className="hidden w-56 shrink-0 flex-col border-r border-border bg-card/50 backdrop-blur-xl md:flex lg:w-64">
-          <div className="p-3">
-            <button
-              type="button"
-              onClick={onNewChat}
-              className="inline-flex h-9 w-full items-center justify-center gap-2 rounded-full bg-foreground text-[13px] font-medium text-background transition-opacity duration-200 hover:opacity-90 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-red"
+        {/* History: a column beside the transcript on desktop, so picking a
+            chat never covers what you picked it to read. Collapsible; on a
+            phone it slides over instead and closes once you choose. */}
+        <AnimatePresence initial={false}>
+          {sidebarOpen && narrow ? (
+            <motion.div
+              key="sidebar-scrim"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.2 }}
+              aria-hidden
+              onClick={() => setSidebarOpen(false)}
+              className="absolute inset-0 z-10 bg-black/30"
+            />
+          ) : null}
+          {sidebarOpen ? (
+            <motion.aside
+              key="sidebar"
+              id="agent-history"
+              initial={{ width: 0, opacity: 0 }}
+              animate={{ width: SIDEBAR_WIDTH, opacity: 1 }}
+              exit={{ width: 0, opacity: 0 }}
+              transition={{ duration: 0.28, ease: EASE }}
+              className={`shrink-0 overflow-hidden border-r border-border backdrop-blur-xl ${
+                narrow ? 'absolute inset-y-0 left-0 z-20 bg-card' : 'bg-card/50'
+              }`}
             >
-              <MessageSquarePlus className="h-4 w-4" />
-              New chat
-            </button>
-          </div>
-          <nav className="min-h-0 flex-1 overflow-y-auto px-2 pb-3" aria-label="Previous chats">
-            {chats.length === 0 ? (
-              <p className="px-2 py-6 text-center text-[12px] text-muted-foreground">Nothing here yet.</p>
-            ) : (
-              <ul className="space-y-0.5">
-                {chats.map(chat => (
-                  <li key={chat.id} className="group relative">
-                    <button
-                      type="button"
-                      onClick={() => onOpenChat(chat.id)}
-                      className={`w-full rounded-lg px-2.5 py-2 pr-8 text-left transition-colors duration-200 ${
-                        chat.id === chatId ? 'bg-muted' : 'hover:bg-muted/60'
-                      }`}
-                    >
-                      <span className="block truncate text-[13px] text-foreground">{chat.title}</span>
-                      <span className="block text-[11px] text-muted-foreground">{timeAgo(chat.updatedAt)}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onDeleteChat(chat.id)}
-                      aria-label={`Delete ${chat.title}`}
-                      className="absolute right-1.5 top-2 inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity hover:text-brand-red focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-red group-hover:opacity-100"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </nav>
-        </aside>
+              <div className="flex h-full flex-col" style={{ width: SIDEBAR_WIDTH }}>
+              <div className="p-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onNewChat()
+                    if (narrow) setSidebarOpen(false)
+                  }}
+                  className="inline-flex h-9 w-full items-center justify-center gap-2 rounded-full bg-foreground text-[13px] font-medium text-background transition-opacity duration-200 hover:opacity-90 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-red"
+                >
+                  <MessageSquarePlus className="h-4 w-4" />
+                  New chat
+                </button>
+              </div>
+              <nav className="min-h-0 flex-1 overflow-y-auto px-2 pb-3" aria-label="Previous chats">
+                {chats.length === 0 ? (
+                  <p className="px-2 py-6 text-center text-[12px] text-muted-foreground">Nothing here yet.</p>
+                ) : (
+                  <ul className="space-y-0.5">
+                    {chats.map(chat => (
+                      <li key={chat.id} className="group relative">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onOpenChat(chat.id)
+                            if (narrow) setSidebarOpen(false)
+                          }}
+                          className={`w-full rounded-lg px-2.5 py-2 pr-8 text-left transition-colors duration-200 ${
+                            chat.id === chatId ? 'bg-muted' : 'hover:bg-muted/60'
+                          }`}
+                        >
+                          <span className="block truncate text-[13px] text-foreground">{chat.title}</span>
+                          <span className="block text-[11px] text-muted-foreground">{timeAgo(chat.updatedAt)}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onDeleteChat(chat.id)}
+                          aria-label={`Delete ${chat.title}`}
+                          className="absolute right-1.5 top-2 inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity hover:text-brand-red focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-red group-hover:opacity-100"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </nav>
+              </div>
+            </motion.aside>
+          ) : null}
+        </AnimatePresence>
 
         <div className="flex min-w-0 flex-1 flex-col">
           <header className="flex items-center gap-3 border-b border-border px-4 py-3">
+            <button
+              type="button"
+              onClick={toggleSidebar}
+              aria-label={sidebarOpen ? 'Hide previous chats' : 'Show previous chats'}
+              aria-expanded={sidebarOpen}
+              aria-controls="agent-history"
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-red"
+            >
+              {sidebarOpen ? <PanelLeftClose className="h-4 w-4" /> : <PanelLeftOpen className="h-4 w-4" />}
+            </button>
             <span className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-brand-red/10 text-brand-red">
               <Sparkles className="h-4 w-4" />
             </span>
@@ -253,6 +331,9 @@ export function AgentWorkspace({
                 onSpeakToggle={onSpeakToggle}
                 language={language}
                 onLanguageChange={onLanguageChange}
+                attachments={attachments}
+                onAddFiles={onAddFiles}
+                onRemoveAttachment={onRemoveAttachment}
                 autoFocus
               />
             </div>

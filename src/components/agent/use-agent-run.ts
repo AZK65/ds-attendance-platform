@@ -2,11 +2,15 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type {
+  AgentAttachment,
   AgentEvent,
   AgentLanguage,
   AgentRunState,
   AgentStep,
 } from '@/lib/agent/types'
+
+/** A file picked in the composer, ready to send. */
+export type PendingAttachment = AgentAttachment & { dataUrl: string }
 
 export type ChatSummary = { id: string; title: string; updatedAt: string; language: string }
 
@@ -140,6 +144,13 @@ export function useAgentRun() {
         }
 
         await consume(response)
+        // Whatever happened, no spinner outlives its stream.
+        setState(previous => ({
+          ...previous,
+          steps: previous.steps.map(step =>
+            step.kind === 'thinking' && !step.done ? { ...step, done: true } : step,
+          ),
+        }))
         void refreshChats()
       } catch (caught) {
         if (controller.signal.aborted) {
@@ -147,23 +158,45 @@ export function useAgentRun() {
           return
         }
         setError(caught instanceof Error ? caught.message : 'Something went wrong.')
-        setState(previous => ({ ...previous, status: 'error' }))
+        setState(previous => ({
+          ...previous,
+          status: 'error',
+          steps: previous.steps.map(step =>
+            step.kind === 'thinking' && !step.done ? { ...step, done: true } : step,
+          ),
+        }))
       }
     },
     [consume, refreshChats],
   )
 
   const submit = useCallback(
-    (text: string, language?: AgentLanguage) => {
+    (text: string, language?: AgentLanguage, attachments: PendingAttachment[] = []) => {
       const trimmed = text.trim()
-      if (!trimmed) return
-      const now = Date.now()
-      // Shown immediately so the transcript never looks frozen while the first
-      // model call is in flight; the server echoes the same ids back.
-      void post({ text: trimmed, language }, [
-        { id: `user-${now}`, kind: 'user', text: trimmed },
-        { id: `thinking-${now}`, kind: 'thinking', phases: ['Thinking'], done: false, startedAt: now },
-      ])
+      if (!trimmed && attachments.length === 0) return
+      // One id for the turn, shared with the server, so the optimistic steps
+      // below are the same steps the stream later updates — not duplicates.
+      const turnId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+      const shown: AgentAttachment[] = attachments.map(file => ({ name: file.name, kind: file.kind }))
+      void post(
+        {
+          text: trimmed,
+          language,
+          turnId,
+          ...(attachments.length > 0
+            ? { attachments: attachments.map(file => ({ name: file.name, dataUrl: file.dataUrl })) }
+            : {}),
+        },
+        [
+          {
+            id: `user-${turnId}`,
+            kind: 'user',
+            text: trimmed || 'Please look at what I attached.',
+            ...(shown.length > 0 ? { attachments: shown } : {}),
+          },
+          { id: `thinking-${turnId}`, kind: 'thinking', phases: ['Thinking'], done: false, startedAt: Date.now() },
+        ],
+      )
     },
     [post],
   )

@@ -1,12 +1,13 @@
 'use client'
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import { AnimatePresence, motion } from 'motion/react'
 import { Sparkles } from 'lucide-react'
-import { ComposerBar, COMPOSER_LAYOUT_ID } from './composer-bar'
+import { ComposerBar } from './composer-bar'
 import { AgentWorkspace } from './agent-workspace'
-import { useAgentRun } from './use-agent-run'
+import { useAgentRun, type PendingAttachment } from './use-agent-run'
+import { MAX_ATTACHMENTS, readAttachment } from './read-attachment'
 import { useSpokenReply, useVoiceInput } from './use-voice'
 import { isAgentLanguage, type AgentLanguage } from '@/lib/agent/types'
 
@@ -21,13 +22,27 @@ const SPRING = { type: 'spring', stiffness: 380, damping: 34 } as const
  * the same layoutId, so opening the workspace reads as the bar growing into
  * it rather than a panel appearing over the page.
  */
+const noopSubscribe = () => () => {}
+
 export function AgentComposer() {
+  // False on the server and during hydration, true afterwards — so the inner
+  // component, which reads localStorage in its initial state, never renders
+  // anywhere that could disagree with the server.
+  const mounted = useSyncExternalStore(noopSubscribe, () => true, () => false)
+  return mounted ? <AgentComposerInner /> : null
+}
+
+function AgentComposerInner() {
   const [open, setOpen] = useState(false)
   const [collapsed, setCollapsed] = useState(false)
   const [hovered, setHovered] = useState(false)
   const [draft, setDraft] = useState('')
-  const [language, setLanguage] = useState<AgentLanguage>('en')
-  const [mounted, setMounted] = useState(false)
+  const [language, setLanguage] = useState<AgentLanguage>(() => {
+    const saved = window.localStorage.getItem(LANGUAGE_KEY)
+    return isAgentLanguage(saved) ? saved : 'en'
+  })
+  const [attachments, setAttachments] = useState<PendingAttachment[]>([])
+  const [attachError, setAttachError] = useState<string | null>(null)
 
   const agent = useAgentRun()
   const voice = useVoiceInput(
@@ -39,13 +54,6 @@ export function AgentComposer() {
   const spoken = useSpokenReply()
 
   const lastSpokenId = useRef<string | null>(null)
-
-  useEffect(() => setMounted(true), [])
-
-  useEffect(() => {
-    const saved = window.localStorage.getItem(LANGUAGE_KEY)
-    if (isAgentLanguage(saved)) setLanguage(saved)
-  }, [])
 
   const changeLanguage = useCallback((next: AgentLanguage) => {
     setLanguage(next)
@@ -83,16 +91,43 @@ export function AgentComposer() {
     if (latest.kind === 'answer') void spoken.speak(latest.markdown, language)
   }, [agent.state.steps, spoken, language])
 
+  const addFiles = useCallback(
+    async (files: File[]) => {
+      setAttachError(null)
+      const room = MAX_ATTACHMENTS - attachments.length
+      if (room <= 0) {
+        setAttachError(`You can attach up to ${MAX_ATTACHMENTS} files at a time.`)
+        return
+      }
+      const accepted: PendingAttachment[] = []
+      for (const file of files.slice(0, room)) {
+        try {
+          accepted.push(await readAttachment(file))
+        } catch (caught) {
+          setAttachError(caught instanceof Error ? caught.message : 'That file could not be attached.')
+        }
+      }
+      if (files.length > room) setAttachError(`Only the first ${room} were attached — the limit is ${MAX_ATTACHMENTS}.`)
+      if (accepted.length > 0) setAttachments(previous => [...previous, ...accepted])
+    },
+    [attachments.length],
+  )
+
   const send = useCallback(
     (text?: string) => {
       const value = (text ?? draft).trim()
-      if (!value || agent.busy) return
+      // A next-step button sends its own text and never carries the files
+      // sitting in the composer.
+      const files = text === undefined ? attachments : []
+      if ((!value && files.length === 0) || agent.busy) return
       if (voice.state === 'recording') voice.stop()
       setOpen(true)
       setDraft('')
-      agent.submit(value, language)
+      if (text === undefined) setAttachments([])
+      setAttachError(null)
+      agent.submit(value, language, files)
     },
-    [agent, draft, language, voice],
+    [agent, attachments, draft, language, voice],
   )
 
   const toggleMic = useCallback(() => {
@@ -101,7 +136,7 @@ export function AgentComposer() {
   }, [voice])
 
   const expanded = !collapsed || hovered
-  const micError = voice.error
+  const micError = voice.error || attachError
 
   const bar = (
     <ComposerBar
@@ -116,10 +151,11 @@ export function AgentComposer() {
       onSpeakToggle={spoken.toggle}
       language={language}
       onLanguageChange={changeLanguage}
+      attachments={attachments}
+      onAddFiles={files => void addFiles(files)}
+      onRemoveAttachment={index => setAttachments(previous => previous.filter((_, i) => i !== index))}
     />
   )
-
-  if (!mounted) return null
 
   return (
     <>
@@ -189,6 +225,9 @@ export function AgentComposer() {
               onMicToggle={toggleMic}
               onSpeakToggle={spoken.toggle}
               onLanguageChange={changeLanguage}
+              attachments={attachments}
+              onAddFiles={files => void addFiles(files)}
+              onRemoveAttachment={index => setAttachments(previous => previous.filter((_, i) => i !== index))}
               onSpeak={text => void spoken.speak(text, language)}
               onStopSpeaking={spoken.stop}
               onDecide={agent.resolveConfirm}

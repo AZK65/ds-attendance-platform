@@ -5,12 +5,70 @@ import { AGENT_TOOLS } from '@/lib/agent/tools'
 import { runAgent, type Approval, type RunCallbacks } from '@/lib/agent/run'
 import { openRouterKey } from '@/lib/agent/model'
 import { claimPending, createChat, loadChat, savePending, saveChat } from '@/lib/agent/store'
-import { isAgentLanguage, type AgentEvent, type AgentStep, type LlmMessage } from '@/lib/agent/types'
+import {
+  isAgentLanguage,
+  type AgentAttachment,
+  type AgentEvent,
+  type AgentStep,
+  type LlmContentPart,
+  type LlmMessage,
+} from '@/lib/agent/types'
 
 export const dynamic = 'force-dynamic'
 // Scheduling a truck cohort writes ~15 calendar events; a 40-student
 // certificate batch is CPU-bound PDF work. Neither fits a short budget.
 export const maxDuration = 300
+
+const MAX_ATTACHMENTS = 4
+// Middleware buffers request bodies with a 10 MB cap; stay well inside it.
+const MAX_ATTACHMENT_CHARS = 8_500_000
+const IMAGE_MIME = /^image\/(png|jpeg|webp|gif)$/
+
+type IncomingAttachment = { name: string; kind: 'image' | 'pdf'; dataUrl: string }
+
+/** Validates uploads by their data-URL header, not by the name they claim. */
+function readAttachments(value: unknown): IncomingAttachment[] | { error: string } {
+  if (value === undefined || value === null) return []
+  if (!Array.isArray(value)) return { error: 'Attachments were not sent correctly.' }
+  if (value.length > MAX_ATTACHMENTS) return { error: `Attach at most ${MAX_ATTACHMENTS} files at a time.` }
+
+  const out: IncomingAttachment[] = []
+  let total = 0
+  for (const entry of value) {
+    const item = entry as { name?: unknown; dataUrl?: unknown }
+    const dataUrl = typeof item?.dataUrl === 'string' ? item.dataUrl : ''
+    const header = dataUrl.slice(0, 64).match(/^data:([a-z0-9.+/-]+);base64,/i)
+    if (!header) return { error: 'One of the attachments could not be read.' }
+    const mime = header[1].toLowerCase()
+    const kind = IMAGE_MIME.test(mime) ? 'image' : mime === 'application/pdf' ? 'pdf' : null
+    if (!kind) return { error: 'Only images and PDFs can be attached.' }
+    total += dataUrl.length
+    if (total > MAX_ATTACHMENT_CHARS) return { error: 'Those attachments are too large together. Try fewer or smaller files.' }
+    const name = (typeof item.name === 'string' ? item.name : '').replace(/[^\w .()\-]/g, '_').slice(0, 80) || `attachment.${kind === 'pdf' ? 'pdf' : 'jpg'}`
+    out.push({ name, kind, dataUrl })
+  }
+  return out
+}
+
+/**
+ * File bytes ride along only for the turn they were attached in. Stored
+ * history keeps a one-line note instead, so chats stay small and an image is
+ * not re-sent (and re-billed) on every later turn.
+ */
+function stripAttachments(messages: LlmMessage[]): LlmMessage[] {
+  return messages.map(message => {
+    if (message.role !== 'user' || typeof message.content === 'string') return message
+    const text = message.content
+      .filter((part): part is Extract<LlmContentPart, { type: 'text' }> => part.type === 'text')
+      .map(part => part.text)
+      .join('\n')
+    const files = message.content.filter(part => part.type !== 'text').length
+    return {
+      role: 'user' as const,
+      content: `${text}\n\n[${files} attachment${files === 1 ? '' : 's'} were shared with this message and are no longer available. If you need to look at one again, ask the staff member to attach it again.]`,
+    }
+  })
+}
 
 /**
  * One endpoint for both halves of a turn:
@@ -41,6 +99,12 @@ export async function POST(request: NextRequest) {
   const approveToken = typeof approveRaw?.token === 'string' ? approveRaw.token : ''
   const approveDecision = approveRaw?.decision === 'rejected' ? 'rejected' : 'approved'
   const language = isAgentLanguage(body.language) ? body.language : undefined
+  // The client names the turn so its optimistic "Thinking" pill and the
+  // server's are the same step, not two.
+  const turnId = typeof body.turnId === 'string' && /^[a-z0-9-]{1,40}$/i.test(body.turnId) ? body.turnId : String(Date.now())
+
+  const attachments = readAttachments(body.attachments)
+  if (!Array.isArray(attachments)) return Response.json({ error: attachments.error }, { status: 400 })
 
   let chat = typeof body.chatId === 'string' && body.chatId ? await loadChat(body.chatId) : null
   if (!chat) {
@@ -59,7 +123,7 @@ export async function POST(request: NextRequest) {
       )
     }
     approval = { toolCallId: claimed.toolCallId, decision: approveDecision, args: claimed.args }
-  } else if (!text) {
+  } else if (!text && attachments.length === 0) {
     return Response.json({ error: 'Nothing to send.' }, { status: 400 })
   }
 
@@ -70,10 +134,25 @@ export async function POST(request: NextRequest) {
   // kept out of storage.
   const conversation: LlmMessage[] = [{ role: 'system', content: buildAgentSystemPrompt() }, ...messages]
 
-  if (text) {
-    steps.push({ id: `user-${Date.now()}`, kind: 'user', text })
-    steps.push({ id: `thinking-${Date.now()}`, kind: 'thinking', phases: ['Thinking'], done: false, startedAt: Date.now() })
-    conversation.push({ role: 'user', content: text })
+  if (!approval) {
+    const said = text || 'Please look at what I attached.'
+    const shown: AgentAttachment[] = attachments.map(file => ({ name: file.name, kind: file.kind }))
+    steps.push({ id: `user-${turnId}`, kind: 'user', text: said, ...(shown.length > 0 ? { attachments: shown } : {}) })
+    steps.push({ id: `thinking-${turnId}`, kind: 'thinking', phases: ['Thinking'], done: false, startedAt: Date.now() })
+
+    if (attachments.length === 0) {
+      conversation.push({ role: 'user', content: said })
+    } else {
+      const parts: LlmContentPart[] = [{ type: 'text', text: said }]
+      for (const file of attachments) {
+        parts.push(
+          file.kind === 'image'
+            ? { type: 'image_url', image_url: { url: file.dataUrl } }
+            : { type: 'file', file: { filename: file.name, file_data: file.dataUrl } },
+        )
+      }
+      conversation.push({ role: 'user', content: parts })
+    }
   }
 
   const encoder = new TextEncoder()
@@ -157,7 +236,7 @@ export async function POST(request: NextRequest) {
 
       // Persist before closing: the stream is a view, the row is the record.
       try {
-        const stored = conversation.filter(message => message.role !== 'system')
+        const stored = stripAttachments(conversation.filter(message => message.role !== 'system'))
         const firstUser = steps.find(step => step.kind === 'user')
         await saveChat(chatId, {
           steps,
