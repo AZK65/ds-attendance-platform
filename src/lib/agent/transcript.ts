@@ -1,0 +1,54 @@
+// What the transcript actually draws, as opposed to everything the agent did.
+// Kept apart from the React view so the rules can be tested on their own.
+
+import type { AgentStep } from './types'
+
+export type ToolStep = Extract<AgentStep, { kind: 'tool' }>
+export type TranscriptItem = { kind: 'step'; step: AgentStep } | { kind: 'tools'; id: string; steps: ToolStep[] }
+
+/** More reads than this in a row fold into one line the person can open. */
+export const FOLD_AFTER = 3
+
+/**
+ * Housekeeping calls are not drawn: the agent looking something up in its own
+ * map tells a staff member nothing. They stay on the transcript, and one that
+ * fails is shown, because then it is the reason the answer is missing.
+ * The name check covers chats saved before steps carried the `quiet` flag.
+ */
+function isHousekeeping(step: AgentStep): boolean {
+  return step.kind === 'tool' && (step.quiet === true || step.name === 'platform_api_guide') && step.status !== 'error'
+}
+
+/** A plain read: not something that waited, or is waiting, on a yes/no. */
+function isRead(step: AgentStep): step is ToolStep {
+  return (
+    step.kind === 'tool' &&
+    !step.confirm &&
+    (step.status === 'running' || step.status === 'success' || step.status === 'error')
+  )
+}
+
+/**
+ * What actually gets drawn. Housekeeping is dropped; a long run of reads
+ * becomes one group so a ten-step lookup does not push the answer off screen.
+ */
+export function toTranscript(steps: AgentStep[]): TranscriptItem[] {
+  const items: TranscriptItem[] = []
+  let reads: ToolStep[] = []
+  const flush = () => {
+    if (reads.length > FOLD_AFTER) items.push({ kind: 'tools', id: `tools-${reads[0].id}`, steps: reads })
+    else for (const step of reads) items.push({ kind: 'step', step })
+    reads = []
+  }
+  for (const step of steps) {
+    if (isHousekeeping(step)) continue
+    if (isRead(step)) {
+      reads.push(step)
+      continue
+    }
+    flush()
+    items.push({ kind: 'step', step })
+  }
+  flush()
+  return items
+}

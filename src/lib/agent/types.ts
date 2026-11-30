@@ -61,6 +61,8 @@ export type AgentStep =
       duration?: number
       /** Set on write tools that paused for a human yes/no. */
       confirm?: ConfirmRequest
+      /** Housekeeping call: kept on the transcript, not drawn unless it fails. */
+      quiet?: boolean
     }
   | { id: string; kind: 'dashboard'; spec: DashboardSpec }
   | { id: string; kind: 'answer'; markdown: string; suggestions?: string[] }

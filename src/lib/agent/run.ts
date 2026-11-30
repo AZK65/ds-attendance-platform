@@ -55,6 +55,12 @@ export type AgentTool = {
   run: (args: Record<string, unknown>, ctx: ToolRunContext) => Promise<unknown>
   /** render_dashboard: the arguments ARE the spec the UI draws. */
   isDashboard?: boolean
+  /**
+   * Housekeeping the staff member has no use for watching (the agent looking
+   * something up in its own map). Still recorded on the transcript, just not
+   * drawn as a card unless it fails.
+   */
+  quiet?: boolean
 }
 
 export type RunCallbacks = {
@@ -218,6 +224,7 @@ async function runToolCalls(
         args,
         status: 'running',
         startedAt,
+        ...(tool.quiet ? { quiet: true } : {}),
       })
     }
 

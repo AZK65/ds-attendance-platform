@@ -3,14 +3,34 @@
 import { AnimatePresence, motion } from 'motion/react'
 import { ArrowUpRight, Ban, FileText, ImageIcon, Volume2, VolumeX } from 'lucide-react'
 import { ThinkingLoader } from '@/components/affectui/thinking-loader'
-import { ToolCallCard } from '@/components/affectui/tool-call-card'
+import { ToolCallCard, ToolCallGroup } from '@/components/affectui/tool-call-card'
 import { AgentDashboard } from './agent-dashboard'
 import { AnswerMarkdown } from './answer-markdown'
 import { ConfirmCard } from './confirm-card'
 import { ToolIcon } from './tool-icon'
+import { toTranscript, type ToolStep } from '@/lib/agent/transcript'
 import { RTL_LANGUAGES, type AgentLanguage, type AgentRunState, type AgentStep } from '@/lib/agent/types'
 
 const EASE = [0.22, 1, 0.36, 1] as const
+
+/** A function, not a component: ToolCallGroup reads its children's props directly. */
+function toolCard(step: ToolStep) {
+  return (
+    <ToolCallCard
+      key={step.id}
+      name={step.name}
+      summary={step.summary}
+      icon={<ToolIcon icon={step.icon} />}
+      status={step.status === 'running' ? 'running' : step.status === 'error' ? 'error' : 'success'}
+      args={step.args}
+      result={step.result}
+      error={step.error}
+      startedAt={step.startedAt}
+      duration={step.duration}
+      openOnError
+    />
+  )
+}
 
 function UserTurn({ step, rtl }: { step: Extract<AgentStep, { kind: 'user' }>; rtl: boolean }) {
   return (
@@ -118,76 +138,119 @@ export function AgentRunView({
   onDecide: (token: string, decision: 'approved' | 'rejected') => void
 }) {
   const rtl = RTL_LANGUAGES.includes(language)
+  const transcript = toTranscript(state.steps)
 
   return (
     <div className="space-y-4">
       <AnimatePresence initial={false}>
-        {state.steps.map(step => (
-          <motion.div
-            key={step.id}
-            layout
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.35, ease: EASE }}
-          >
-            {step.kind === 'user' ? <UserTurn step={step} rtl={rtl} /> : null}
-
-            {step.kind === 'thinking' ? (
-              <ThinkingLoader
-                phases={step.phases}
-                done={step.done}
-                variant="pill"
-                size="sm"
-                doneLabel={seconds => `Worked for ${seconds}s`}
-              />
-            ) : null}
-
-            {step.kind === 'tool' ? (
-              <div className="space-y-2">
-                {step.status === 'awaiting-confirmation' && step.confirm ? (
-                  <ConfirmCard
-                    confirm={step.confirm}
-                    busy={busy}
-                    onDecide={decision => onDecide(step.confirm!.token, decision)}
-                  />
-                ) : step.status === 'rejected' ? (
-                  <p className="inline-flex items-center gap-2 rounded-full border border-border px-3 py-1.5 text-[12.5px] text-muted-foreground">
-                    <Ban className="h-3.5 w-3.5" />
-                    You said no to {step.name.replace(/_/g, ' ')} — nothing was changed.
-                  </p>
-                ) : (
-                  <ToolCallCard
-                    name={step.name}
-                    summary={step.summary}
-                    icon={<ToolIcon icon={step.icon} />}
-                    status={step.status === 'running' ? 'running' : step.status === 'error' ? 'error' : 'success'}
-                    args={step.args}
-                    result={step.result}
-                    error={step.error}
-                    startedAt={step.startedAt}
-                    duration={step.duration}
-                    openOnError
-                  />
-                )}
-              </div>
-            ) : null}
-
-            {step.kind === 'dashboard' ? <AgentDashboard spec={step.spec} /> : null}
-
-            {step.kind === 'answer' ? (
-              <AnswerTurn
-                step={step}
-                rtl={rtl}
-                speakEnabled={speakEnabled}
-                speaking={speaking}
-                onSpeak={onSpeak}
-                onStopSpeaking={onStopSpeaking}
-                onAction={onAction}
-              />
-            ) : null}
-          </motion.div>
-        ))}
+        {transcript.map(item =>
+          item.kind === 'tools' ? (
+            <motion.div
+              key={item.id}
+              layout
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.35, ease: EASE }}
+            >
+              <ToolCallGroup
+                label={`Checked ${item.steps.length} things`}
+                runningLabel={item.steps.find(step => step.status === 'running')?.summary || 'Working…'}
+              >
+                {item.steps.map(toolCard)}
+              </ToolCallGroup>
+            </motion.div>
+          ) : (
+            <TranscriptStep
+              key={item.step.id}
+              step={item.step}
+              rtl={rtl}
+              busy={busy}
+              speakEnabled={speakEnabled}
+              speaking={speaking}
+              onSpeak={onSpeak}
+              onStopSpeaking={onStopSpeaking}
+              onAction={onAction}
+              onDecide={onDecide}
+            />
+          ),
+        )}
       </AnimatePresence>
     </div>
+  )
+}
+
+function TranscriptStep({
+  step,
+  rtl,
+  busy,
+  speakEnabled,
+  speaking,
+  onSpeak,
+  onStopSpeaking,
+  onAction,
+  onDecide,
+}: {
+  step: AgentStep
+  rtl: boolean
+  busy: boolean
+  speakEnabled: boolean
+  speaking: boolean
+  onSpeak: (text: string) => void
+  onStopSpeaking: () => void
+  onAction: (text: string) => void
+  onDecide: (token: string, decision: 'approved' | 'rejected') => void
+}) {
+  return (
+    <motion.div
+      layout
+      initial={{ opacity: 0, y: 10 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.35, ease: EASE }}
+    >
+      {step.kind === 'user' ? <UserTurn step={step} rtl={rtl} /> : null}
+
+      {step.kind === 'thinking' ? (
+        <ThinkingLoader
+          phases={step.phases}
+          done={step.done}
+          variant="pill"
+          size="sm"
+          doneLabel={seconds => `Worked for ${seconds}s`}
+        />
+      ) : null}
+
+      {step.kind === 'tool' ? (
+        <div className="space-y-2">
+          {step.status === 'awaiting-confirmation' && step.confirm ? (
+            <ConfirmCard
+              confirm={step.confirm}
+              busy={busy}
+              onDecide={decision => onDecide(step.confirm!.token, decision)}
+            />
+          ) : step.status === 'rejected' ? (
+            <p className="inline-flex items-center gap-2 rounded-full border border-border px-3 py-1.5 text-[12.5px] text-muted-foreground">
+              <Ban className="h-3.5 w-3.5" />
+              You said no to {step.name.replace(/_/g, ' ')} — nothing was changed.
+            </p>
+          ) : (
+            toolCard(step)
+          )}
+        </div>
+      ) : null}
+
+      {step.kind === 'dashboard' ? <AgentDashboard spec={step.spec} /> : null}
+
+      {step.kind === 'answer' ? (
+        <AnswerTurn
+          step={step}
+          rtl={rtl}
+          speakEnabled={speakEnabled}
+          speaking={speaking}
+          onSpeak={onSpeak}
+          onStopSpeaking={onStopSpeaking}
+          onAction={onAction}
+        />
+      ) : null}
+    </motion.div>
   )
 }
