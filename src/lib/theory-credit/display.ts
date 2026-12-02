@@ -1,42 +1,68 @@
 /**
- * Wording for a Class 1 student whose theory was completed at another school.
- * Display only. This does not grade competencies or complete a results sheet.
+ * Wording and hour totals for a Class 1 student whose theory was completed
+ * at another school. Display only. This does not write attendance or grades.
  */
 
+export const THEORY_ELSEWHERE_LABEL = 'Completed at another school'
+
 export const THEORY_ELSEWHERE_GRADES = 'Completed at another school – grades not on file'
+
+export const THEORY_CREDIT_HOURS_LABEL = '75 / 75 h'
 
 export const OTHER_SCHOOL_THEORY_ATTESTATION_NOTE =
   "You can upload the other school's theory attestation here. This does not hold back the practical attestation."
 
 export const THEORY_CREDIT_PROOF = 'Proof: learner licence presented at sign-up.'
 
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+export const CLASS1_THEORY_HOURS = 75
+export const CLASS1_PROGRAM_HOURS = 125
 
 export interface TheoryCreditSummary {
   previousSchoolName: string
-  theoryCompletedOn: string
+  theoryCompletedOn: string | null
   createdBy: string | null
   createdAt: string
   updatedAt: string
 }
 
-export function formatTheoryCreditDate(ymd: string): string {
-  const [year, month, day] = ymd.split('-').map(Number)
-  if (!year || month < 1 || month > 12 || !day) return ymd
-  return `${MONTHS[month - 1]} ${day}, ${year}`
+export function theoryElsewhereProgress(schoolName: string): string {
+  const school = schoolName.trim()
+  return school ? `${THEORY_ELSEWHERE_LABEL} (${school})` : THEORY_ELSEWHERE_LABEL
 }
 
-/** "Completed at another school (school, date)". */
-export function theoryElsewhereProgress(schoolName: string, ymd: string): string {
-  return `Completed at another school (${schoolName.trim()}, ${formatTheoryCreditDate(ymd)})`
+/** Local theory hours, or the full 75 when theory was completed elsewhere. */
+export function recordedTheoryHours(credited: boolean, localHours: number): number {
+  if (credited) return CLASS1_THEORY_HOURS
+  if (!Number.isFinite(localHours) || localHours < 0) return 0
+  return Math.min(CLASS1_THEORY_HOURS, localHours)
 }
 
-export function theoryProgressLabel(input: {
-  credit: { previousSchoolName: string; theoryCompletedOn: string } | null
-  hoursLabel: string
-}): string {
-  if (!input.credit) return input.hoursLabel
-  return theoryElsewhereProgress(input.credit.previousSchoolName, input.credit.theoryCompletedOn)
+export function programRecorded(theoryHours: number, practicalProgramHours: number): { hours: number; percent: number } {
+  const theory = recordedTheoryHours(false, theoryHours)
+  const practical = Number.isFinite(practicalProgramHours) && practicalProgramHours > 0 ? practicalProgramHours : 0
+  const hours = Math.min(CLASS1_PROGRAM_HOURS, theory + practical)
+  const percent = Math.round((hours / CLASS1_PROGRAM_HOURS) * 100)
+  return { hours, percent }
+}
+
+export function formatProgramHours(hours: number): string {
+  const rounded = Math.round(hours * 10) / 10
+  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1)
+}
+
+export function programProgressLines(theoryHours: number, practicalProgramHours: number): { hoursLine: string; percentLine: string; percent: number } {
+  const { hours, percent } = programRecorded(theoryHours, practicalProgramHours)
+  return {
+    hoursLine: `${formatProgramHours(hours)} of ${CLASS1_PROGRAM_HOURS} h`,
+    percentLine: `${percent}% of the program recorded`,
+    percent,
+  }
+}
+
+export interface TransferListRow {
+  phone: string
+  externalStudentId?: number | null
+  needsGroup?: boolean
 }
 
 export function externalStudentIdOf(
@@ -57,4 +83,17 @@ export function isTransferStudent(
   transferIds: ReadonlySet<number>,
 ): boolean {
   return externalStudentId != null && transferIds.has(externalStudentId)
+}
+
+/** Badge rule for a students-list row, including a synthesized "No group yet" row. */
+export function transferMarkForListRow(
+  row: TransferListRow,
+  dbStudentId: number | null | undefined,
+  registrationExternalBySuffix: ReadonlyMap<string, number>,
+  transferIds: ReadonlySet<number>,
+): boolean {
+  return isTransferStudent(
+    externalStudentIdOf(row, dbStudentId, registrationExternalBySuffix),
+    transferIds,
+  )
 }

@@ -74,6 +74,7 @@ export async function GET(request: NextRequest) {
             fullName: true,
             phoneNumber: true,
             vehicleType: true,
+            externalId: true,
             confirmedAt: true,
             createdAt: true,
           },

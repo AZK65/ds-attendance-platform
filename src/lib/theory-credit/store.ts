@@ -11,7 +11,7 @@ function newId(): string {
 function present(row: {
   externalStudentId: number
   previousSchoolName: string
-  theoryCompletedOn: string
+  theoryCompletedOn: string | null
   createdBy: string | null
   createdAt: Date
   updatedAt: Date

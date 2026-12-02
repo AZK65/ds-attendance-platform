@@ -225,7 +225,7 @@ export default function ResultsSheetPage() {
                 <p className="text-sm font-medium">C1–C6 from theory grades</p>
                 {theoryCredit && (
                   <p className="text-sm" data-testid="theory-elsewhere-grades">
-                    {THEORY_ELSEWHERE_GRADES}. {theoryElsewhereProgress(theoryCredit.previousSchoolName, theoryCredit.theoryCompletedOn)}. The sheet stays incomplete until real grades are entered.
+                    {THEORY_ELSEWHERE_GRADES}. {theoryElsewhereProgress(theoryCredit.previousSchoolName)}. The sheet stays incomplete until real grades are entered.
                   </p>
                 )}
                 {THEORY_COMPETENCIES.map(item => {

@@ -9,7 +9,6 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { useTheoryCredit } from '@/components/use-theory-credit'
 import { THEORY_CREDIT_PROOF, type TheoryCreditSummary } from '@/lib/theory-credit/display'
-import { todayToronto } from '@/lib/rsep1/values'
 
 export interface SignupLicence {
   label: string
@@ -30,7 +29,6 @@ export function TheoryCreditForm({
   const queryClient = useQueryClient()
   const query = useTheoryCredit(studentId, !preview)
   const [schoolName, setSchoolName] = useState(initial?.previousSchoolName || '')
-  const [completedOn, setCompletedOn] = useState(initial?.theoryCompletedOn || '')
   const [error, setError] = useState('')
   const [savedNote, setSavedNote] = useState('')
   const [busy, setBusy] = useState(false)
@@ -43,7 +41,6 @@ export function TheoryCreditForm({
     const credit = query.data.credit
     setSyncedAt(serverStamp)
     setSchoolName(credit?.previousSchoolName || '')
-    setCompletedOn(credit?.theoryCompletedOn || '')
   }
 
   const applySaved = (credit: TheoryCreditSummary | null) => {
@@ -64,14 +61,10 @@ export function TheoryCreditForm({
       setError('Enter the previous school name')
       return
     }
-    if (!completedOn) {
-      setError('Enter the date theory was completed')
-      return
-    }
     if (preview) {
       applySaved({
         previousSchoolName: schoolName.trim(),
-        theoryCompletedOn: completedOn,
+        theoryCompletedOn: null,
         createdBy: initial?.createdBy ?? 'Sample staff',
         createdAt: initial?.createdAt ?? new Date().toISOString(),
         updatedAt: new Date().toISOString(),
@@ -85,7 +78,6 @@ export function TheoryCreditForm({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           previousSchoolName: schoolName.trim(),
-          theoryCompletedOn: completedOn,
         }),
       })
       const body = await res.json().catch(() => ({}))
@@ -105,7 +97,6 @@ export function TheoryCreditForm({
     setSavedNote('')
     if (preview) {
       setSchoolName('')
-      setCompletedOn('')
       applySaved(null)
       return
     }
@@ -115,7 +106,6 @@ export function TheoryCreditForm({
       const body = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(body.message || body.error || 'Could not remove the mark')
       setSchoolName('')
-      setCompletedOn('')
       applySaved(null)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not remove the mark')
@@ -129,7 +119,7 @@ export function TheoryCreditForm({
       <CardHeader>
         <CardTitle className="text-xl">Theory completed at another school</CardTitle>
         <p className="text-base text-muted-foreground">
-          School name and the date theory was completed. This does not fill in grades.
+          Previous school name. This does not fill in grades. The 75 theory hours count as complete.
         </p>
         {live?.createdBy && (
           <p className="text-sm text-muted-foreground">Marked by {live.createdBy}.</p>
@@ -151,18 +141,6 @@ export function TheoryCreditForm({
             autoComplete="off"
           />
         </div>
-        <div className="space-y-2">
-          <Label htmlFor="theory-credit-date" className="text-base">Date theory was completed</Label>
-          <Input
-            id="theory-credit-date"
-            type="date"
-            max={todayToronto()}
-            value={completedOn}
-            onChange={event => setCompletedOn(event.target.value)}
-            className="h-12 text-base md:text-base"
-          />
-        </div>
-
         <div className="space-y-3" data-testid="theory-credit-proof">
           <p className="text-base">{THEORY_CREDIT_PROOF}</p>
           {licences.length > 0 ? (

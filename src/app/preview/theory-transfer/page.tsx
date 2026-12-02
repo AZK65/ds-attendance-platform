@@ -4,7 +4,7 @@ import { Suspense } from 'react'
 import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 import { Car, Truck, Users } from 'lucide-react'
-import { PracticalTrainingSection } from '@/components/PracticalTrainingSection'
+import { TruckProfileTraining } from '@/components/TruckProfileTraining'
 import { SaaqAttestationsCard } from '@/components/SaaqAttestationsCard'
 import { TheoryCreditForm } from '@/components/TheoryCreditForm'
 import { TheoryEvaluationsCard } from '@/components/TheoryEvaluationsCard'
@@ -15,7 +15,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from '@/components/ui/table'
-import { expandPracticalClasses, practicalClassKey } from '@/lib/practical-classes'
+import type { UnitSignature } from '@/lib/practical-classes'
 import type { TheoryCreditSummary } from '@/lib/theory-credit/display'
 
 /**
@@ -29,25 +29,48 @@ const SAMPLE_LICENCE = 'data:image/svg+xml,' + encodeURIComponent(
 
 const SAMPLE_CREDIT: TheoryCreditSummary = {
   previousSchoolName: 'Northline Driving School',
-  theoryCompletedOn: '2026-08-15',
+  theoryCompletedOn: null,
   createdBy: 'Sample staff',
   createdAt: '2026-12-01T15:00:00.000Z',
   updatedAt: '2026-12-01T15:00:00.000Z',
 }
 
-const SAMPLE_BOOKING = {
-  id: 'sample-truck-1',
-  title: 'Truck Class 1 (Auto) - Jordan Hale',
-  start: '2026-11-20T13:00:00-05:00',
-  end: '2026-11-20T15:00:00-05:00',
-  notes: 'Student: Jordan Hale\nPhone: 5145550108',
-  subcalendarId: 1,
-}
-
 const SAMPLE_NOW = new Date('2026-12-02T15:00:00-05:00')
 
+function sampleEvents() {
+  const signed = Array.from({ length: 23 }, (_, index) => {
+    const day = String((index % 27) + 1).padStart(2, '0')
+    return {
+      id: `signed-${index + 1}`,
+      title: `Truck Class ${index + 1} (Auto) - Jordan Hale`,
+      start_dt: `2026-10-${day}T09:00:00-04:00`,
+      end_dt: `2026-10-${day}T11:00:00-04:00`,
+      notes: 'Student: Jordan Hale\nPhone: 5145550108',
+      subcalendar_ids: [1],
+    }
+  })
+  return [
+    ...signed,
+    {
+      id: 'unsigned-1',
+      title: 'Truck Class 24 (Auto) - Jordan Hale',
+      start_dt: '2026-11-20T13:00:00-05:00',
+      end_dt: '2026-11-20T15:00:00-05:00',
+      notes: 'Student: Jordan Hale\nPhone: 5145550108',
+      subcalendar_ids: [1],
+    },
+  ]
+}
+
+const SAMPLE_EVENTS = sampleEvents()
+const SAMPLE_SIGNATURES: UnitSignature[] = SAMPLE_EVENTS.slice(0, 23).map(event => ({
+  id: `sig-${event.id}`,
+  eventId: event.id,
+  unitIndex: null,
+  signedAt: event.end_dt,
+}))
+
 function SignView() {
-  const unit = expandPracticalClasses([SAMPLE_BOOKING]).classes[0]
   return (
     <main className="mx-auto max-w-5xl space-y-6 bg-background p-6 text-foreground">
       <p className="text-sm text-muted-foreground">Sample student · no group · not a real person</p>
@@ -59,24 +82,16 @@ function SignView() {
         </div>
         <p className="mt-2 text-sm text-muted-foreground">514-555-0108 · No group yet</p>
       </section>
-      <Card>
-        <CardHeader>
-          <p className="text-xs font-medium uppercase tracking-wider text-red-600">Class 1 program</p>
-          <CardTitle>Truck training</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <PracticalTrainingSection
-            bookings={[SAMPLE_BOOKING]}
-            studentSignatures={[]}
-            instructorSignatures={[]}
-            studentName="Jordan Hale"
-            studentPhone="5145550108"
-            subcalendars={[{ id: 1, name: 'Sample Instructor' }]}
-            now={SAMPLE_NOW}
-            initialOpenKey={unit ? practicalClassKey(unit) : null}
-          />
-        </CardContent>
-      </Card>
+      <TruckProfileTraining
+        studentId="preview"
+        studentName="Jordan Hale"
+        studentPhone="5145550108"
+        groupId=""
+        previewCredit={SAMPLE_CREDIT}
+        previewSignatures={SAMPLE_SIGNATURES}
+        now={SAMPLE_NOW}
+        events={SAMPLE_EVENTS}
+      />
     </main>
   )
 }
@@ -128,7 +143,7 @@ function FilterView() {
   ]
   return (
     <main className="mx-auto max-w-5xl bg-background p-6 text-foreground">
-      <p className="mb-4 text-sm text-muted-foreground">Sample list · not real people. Truck tab, same list as everyone else.</p>
+      <p className="mb-4 text-sm text-muted-foreground">Sample of the students list. No group yet rows stay under Truck. Transfer is a mark beside the name.</p>
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2 text-lg">
