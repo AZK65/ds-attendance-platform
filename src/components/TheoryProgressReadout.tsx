@@ -1,15 +1,13 @@
-import { theoryElsewhereProgress } from '@/lib/theory-credit/display'
+import { THEORY_CREDIT_HOURS_LABEL, THEORY_ELSEWHERE_LABEL } from '@/lib/theory-credit/display'
 
 export function TheoryProgressReadout({
   credit,
   hoursLabel,
   detail,
-  hasLocalHours = false,
 }: {
-  credit: { previousSchoolName: string; theoryCompletedOn: string } | null
+  credit: { previousSchoolName: string } | null
   hoursLabel: string
   detail?: string | null
-  hasLocalHours?: boolean
 }) {
   if (!credit) {
     return (
@@ -22,11 +20,10 @@ export function TheoryProgressReadout({
 
   return (
     <div className="text-right" data-testid="theory-progress">
-      <p className="font-semibold" data-testid="theory-progress-label">
-        {theoryElsewhereProgress(credit.previousSchoolName, credit.theoryCompletedOn)}
-      </p>
-      {hasLocalHours && (
-        <p className="text-xs text-muted-foreground">Also recorded at this school: {hoursLabel}</p>
+      <p className="font-semibold tabular-nums" data-testid="theory-progress-label">{THEORY_CREDIT_HOURS_LABEL}</p>
+      <p className="text-xs text-muted-foreground" data-testid="theory-elsewhere-label">{THEORY_ELSEWHERE_LABEL}</p>
+      {credit.previousSchoolName.trim() && (
+        <p className="text-xs text-muted-foreground">{credit.previousSchoolName.trim()}</p>
       )}
     </div>
   )

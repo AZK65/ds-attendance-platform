@@ -76,7 +76,7 @@ export function TheoryEvaluationsCard({
   previewCredit,
 }: {
   studentId: string
-  previewCredit?: { previousSchoolName: string; theoryCompletedOn: string } | null
+  previewCredit?: { previousSchoolName: string; theoryCompletedOn?: string | null } | null
 }) {
   const preview = previewCredit !== undefined
   const queryClient = useQueryClient()
@@ -200,7 +200,7 @@ export function TheoryEvaluationsCard({
           </p>
           <p className="text-xs text-muted-foreground">
             {credit
-              ? `${theoryElsewhereProgress(credit.previousSchoolName, credit.theoryCompletedOn)}. Grades are not filled in from the other school, and the results sheet is not marked complete.`
+              ? `${theoryElsewhereProgress(credit.previousSchoolName)}. Grades are not filled in from the other school, and the results sheet is not marked complete.`
               : 'Separate from attendance hours and from RSEP-1 completion.'}
           </p>
         </div>

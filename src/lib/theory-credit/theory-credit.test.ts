@@ -6,13 +6,15 @@ import path from 'node:path'
 import { before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import {
+  THEORY_CREDIT_HOURS_LABEL,
   THEORY_CREDIT_PROOF,
   THEORY_ELSEWHERE_GRADES,
-  externalStudentIdOf,
-  formatTheoryCreditDate,
-  isTransferStudent,
+  THEORY_ELSEWHERE_LABEL,
+  programProgressLines,
+  programRecorded,
+  recordedTheoryHours,
+  transferMarkForListRow,
   theoryElsewhereProgress,
-  theoryProgressLabel,
 } from './display'
 import { TheoryCreditError } from './errors'
 import { parseTheoryCreditFields } from './validate'
@@ -46,22 +48,24 @@ test('the migration only adds the school name and completion date', () => {
   assert.equal(/StudentTheoryCreditFile|previousSchoolNumber|currentFileId|DROP|RENAME|ALTER TABLE/i.test(sql), false)
 })
 
-test('progress wording names the school and date, and the licence is the proof', () => {
-  assert.equal(formatTheoryCreditDate('2026-08-15'), 'Aug 15, 2026')
-  assert.equal(
-    theoryElsewhereProgress('Northline Driving School', '2026-08-15'),
-    'Completed at another school (Northline Driving School, Aug 15, 2026)',
-  )
+test('a credited student shows 75 of 75 theory hours and those hours count toward 125', () => {
+  assert.equal(THEORY_ELSEWHERE_LABEL, 'Completed at another school')
+  assert.equal(theoryElsewhereProgress('Northline Driving School'), 'Completed at another school (Northline Driving School)')
+  assert.equal(THEORY_CREDIT_HOURS_LABEL, '75 / 75 h')
   assert.equal(THEORY_ELSEWHERE_GRADES, 'Completed at another school – grades not on file')
   assert.equal(THEORY_CREDIT_PROOF, 'Proof: learner licence presented at sign-up.')
-  assert.equal(theoryProgressLabel({ credit: null, hoursLabel: '0 / 75 h' }), '0 / 75 h')
-  assert.equal(
-    theoryProgressLabel({
-      credit: { previousSchoolName: 'Northline Driving School', theoryCompletedOn: '2026-08-15' },
-      hoursLabel: '0 / 75 h',
-    }),
-    'Completed at another school (Northline Driving School, Aug 15, 2026)',
-  )
+  assert.equal(recordedTheoryHours(false, 0), 0)
+  assert.equal(recordedTheoryHours(true, 0), 75)
+  assert.equal(recordedTheoryHours(true, 12), 75)
+  const full = programRecorded(75, 46)
+  assert.equal(full.hours, 121)
+  assert.equal(full.percent, 97)
+  const lines = programProgressLines(recordedTheoryHours(true, 0), 46)
+  assert.equal(lines.hoursLine, '121 of 125 h')
+  assert.equal(lines.percentLine, '97% of the program recorded')
+  const theoryOnly = programProgressLines(recordedTheoryHours(true, 0), 0)
+  assert.equal(theoryOnly.hoursLine, '75 of 125 h')
+  assert.equal(theoryOnly.percent, 60)
 })
 
 test('a theory credit does not complete the sheet or invent mastery', () => {
@@ -71,26 +75,25 @@ test('a theory credit does not complete the sheet or invent mastery', () => {
   assert.equal(effective.competencies.c6.mastery, null)
 })
 
-test('field checks keep the school name and a real past date', () => {
-  const now = new Date('2026-12-02T15:00:00Z')
+test('the mark needs a school name and does not require a completion date', () => {
   assert.throws(
-    () => parseTheoryCreditFields({ previousSchoolName: '  ', theoryCompletedOn: '2026-08-15' }, now),
+    () => parseTheoryCreditFields({ previousSchoolName: '  ' }),
     (error: unknown) => (error as TheoryCreditError).code === 'school_required',
   )
-  assert.throws(
-    () => parseTheoryCreditFields({ previousSchoolName: 'Northline', theoryCompletedOn: '2026-13-01' }, now),
-    (error: unknown) => (error as TheoryCreditError).code === 'invalid_date',
-  )
-  assert.throws(
-    () => parseTheoryCreditFields({ previousSchoolName: 'Northline', theoryCompletedOn: '2027-01-01' }, now),
-    (error: unknown) => (error as TheoryCreditError).code === 'future_date',
-  )
-  const parsed = parseTheoryCreditFields({
-    previousSchoolName: ' Northline Driving School ',
-    theoryCompletedOn: '2026-08-15',
-  }, now)
+  const parsed = parseTheoryCreditFields({ previousSchoolName: ' Northline Driving School ' })
   assert.equal(parsed.previousSchoolName, 'Northline Driving School')
-  assert.equal(parsed.theoryCompletedOn, '2026-08-15')
+  assert.equal(parsed.theoryCompletedOn, null)
+})
+
+test('the date column stays and becomes optional', () => {
+  const sql = readFileSync(
+    path.join(root, 'prisma/migrations/20261202190000_theory_credit_date_optional/migration.sql'),
+    'utf8',
+  )
+  assert.match(sql, /"theoryCompletedOn" TEXT,/)
+  assert.match(sql, /INSERT INTO "new_StudentTheoryCredit"/)
+  assert.match(sql, /"theoryCompletedOn"/)
+  assert.equal(/Rsep1|ClassSignature|DROP TABLE "(?!StudentTheoryCredit")/i.test(sql), false)
 })
 
 test('saving a mark does not write grades or change a signature', async () => {
@@ -104,15 +107,14 @@ test('saving a mark does not write grades or change a signature', async () => {
   })
   const fields = parseTheoryCreditFields({
     previousSchoolName: 'Northline Driving School',
-    theoryCompletedOn: '2026-08-15',
-  }, new Date('2026-12-02T15:00:00Z'))
+  })
   const saved = await store.saveTheoryCredit({
     externalStudentId: 900001,
     fields,
     actorLabel: 'Sample staff',
   })
   assert.equal(saved.previousSchoolName, 'Northline Driving School')
-  assert.equal(saved.theoryCompletedOn, '2026-08-15')
+  assert.equal(saved.theoryCompletedOn, null)
   assert.equal(saved.createdBy, 'Sample staff')
   assert.equal(await prisma.rsep1TheoryEvaluation.count(), 0)
   const signature = await prisma.classSignature.findFirst({ where: { eventId: 'event-keep' } })
@@ -138,16 +140,24 @@ test('saving a mark does not write grades or change a signature', async () => {
   assert.equal(await prisma.studentTheoryCredit.count(), 0)
 })
 
-test('the name mark matches a roster id and does not depend on a separate list', () => {
-  const ids = new Set([900001])
-  const bySuffix = new Map([['5145550108', 900001]])
-  assert.equal(isTransferStudent(900001, ids), true)
-  assert.equal(isTransferStudent(900002, ids), false)
-  assert.equal(isTransferStudent(null, ids), false)
+test('a no-group list row shows the Transfer mark from its registration id', () => {
+  const marked = new Set([10071, 10073])
+  const sahil = {
+    phone: '15145550173',
+    needsGroup: true,
+    externalStudentId: 10073,
+    name: 'Sample No Group',
+  }
+  assert.equal(transferMarkForListRow(sahil, undefined, new Map(), marked), true)
+  assert.equal(transferMarkForListRow({ ...sahil, externalStudentId: null }, undefined, new Map(), marked), false)
   assert.equal(
-    externalStudentIdOf({ phone: '15145550108', externalStudentId: null }, null, bySuffix),
-    900001,
+    transferMarkForListRow(
+      { phone: '5145550108', needsGroup: true, externalStudentId: null },
+      undefined,
+      new Map([['5145550108', 10071]]),
+      marked,
+    ),
+    true,
   )
-  assert.equal(externalStudentIdOf({ phone: '15145550108' }, 42, bySuffix), 42)
-  assert.equal(externalStudentIdOf({ phone: '15145550108', externalStudentId: 7 }, 42, bySuffix), 7)
+  assert.equal(transferMarkForListRow(sahil, 10071, new Map(), new Set([10073])), true)
 })

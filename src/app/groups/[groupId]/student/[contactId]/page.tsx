@@ -13,6 +13,7 @@ import { PracticalTrainingSection } from '@/components/PracticalTrainingSection'
 import { TheoryProgressReadout } from '@/components/TheoryProgressReadout'
 import { TransferBadge } from '@/components/TransferBadge'
 import { useTheoryCredit } from '@/components/use-theory-credit'
+import { programProgressLines, recordedTheoryHours } from '@/lib/theory-credit/display'
 import { summarizePractical, type UnitSignOff, type UnitSignature } from '@/lib/practical-classes'
 import { useParams, useRouter } from 'next/navigation'
 import { useState, useMemo, type ReactNode } from 'react'
@@ -709,9 +710,9 @@ function TruckJourneyCard({
 
   const creditQuery = useTheoryCredit(rsep1StudentId || '', !!rsep1StudentId)
   const theoryCredit = creditQuery.data?.credit ?? null
-  const theoryHoursNumeric = usingTheory ? theoryProgress!.attendedNetMinutes / 60 : progress.theoryHours
-  const shownTotal = Math.min(125, theoryHoursNumeric + progress.practicalHours)
-  const shownPercent = Math.round((shownTotal / 125) * 100)
+  const localTheoryHours = usingTheory ? theoryProgress!.attendedNetMinutes / 60 : progress.theoryHours
+  const theoryHoursNumeric = recordedTheoryHours(!!theoryCredit, localTheoryHours)
+  const program = programProgressLines(theoryHoursNumeric, progress.practicalHours)
   const openTheory = theoryProgress?.sessions.find(session => session.id === openTheoryId) || null
   const signedEventIds = useMemo(
     () => (signatureData?.signatures || []).map(signature => String(signature.eventId)),
@@ -760,12 +761,12 @@ function TruckJourneyCard({
             </CardTitle>
           </div>
           <div className="text-left sm:text-right">
-            <p className="text-2xl font-semibold tabular-nums">{fmtHours(shownTotal)} <span className="text-sm font-normal text-muted-foreground">of 125 h</span></p>
-            <p className="text-xs text-muted-foreground">{shownPercent}% of the program recorded</p>
+            <p className="text-2xl font-semibold tabular-nums" data-testid="program-hours">{program.hoursLine.replace(' of 125 h', '')} <span className="text-sm font-normal text-muted-foreground">of 125 h</span></p>
+            <p className="text-xs text-muted-foreground">{program.percentLine}</p>
           </div>
         </div>
-        <div className="h-2 overflow-hidden rounded-full bg-muted" aria-label={`${shownPercent}% complete`}>
-          <div className="h-full rounded-full bg-red-600 transition-all duration-700 ease-[cubic-bezier(0.32,0.72,0,1)]" style={{ width: `${shownPercent}%` }} />
+        <div className="h-2 overflow-hidden rounded-full bg-muted" aria-label={`${program.percent}% complete`}>
+          <div className="h-full rounded-full bg-red-600 transition-all duration-700 ease-[cubic-bezier(0.32,0.72,0,1)]" style={{ width: `${program.percent}%` }} />
         </div>
       </CardHeader>
       <CardContent>
@@ -780,7 +781,7 @@ function TruckJourneyCard({
               <div className="mb-3 flex flex-wrap items-end justify-between gap-2">
                 <div>
                   <h3 id="truck-theory-progress" className="font-semibold">Theory training</h3>
-                  <p className="text-sm text-muted-foreground">In-person cohort classes at the school</p>
+                  <p className="text-sm text-muted-foreground">{theoryCredit ? 'Completed at another school' : 'In-person cohort classes at the school'}</p>
                 </div>
                 <TheoryProgressReadout
                   credit={theoryCredit}
@@ -788,7 +789,6 @@ function TruckJourneyCard({
                   detail={usingTheory
                     ? `${theoryProgress!.attendedCount} / ${theoryProgress!.requiredSessions} classes`
                     : `${progress.theorySigned} of ${progress.theory.length} classes signed`}
-                  hasLocalHours={usingTheory ? theoryProgress!.attendedNetMinutes > 0 : progress.theoryHours > 0}
                 />
               </div>
               {usingTheory ? (

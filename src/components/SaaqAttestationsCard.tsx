@@ -97,7 +97,7 @@ export function SaaqAttestationsCard({
   previewCredit,
 }: {
   studentId: string
-  previewCredit?: { previousSchoolName: string; theoryCompletedOn: string } | null
+  previewCredit?: { previousSchoolName: string; theoryCompletedOn?: string | null } | null
 }) {
   const preview = previewCredit !== undefined
   const queryClient = useQueryClient()

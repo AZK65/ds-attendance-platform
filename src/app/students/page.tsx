@@ -83,7 +83,7 @@ import { PhoneInput } from '@/components/PhoneInput'
 import { NewGroupWizard } from '@/components/NewGroupWizard'
 import { StudentAvatar } from '@/components/StudentAvatar'
 import { TransferBadge } from '@/components/TransferBadge'
-import { externalStudentIdOf, isTransferStudent } from '@/lib/theory-credit/display'
+import { transferMarkForListRow } from '@/lib/theory-credit/display'
 
 interface StudentRecord {
   student_id: number
@@ -1539,8 +1539,10 @@ function StudentsPage() {
                       const dbStudent = dbMatches[student.phone]
                       const displayName = dbStudent?.full_name || cleanName(student.name) || cleanName(student.pushName) || '-'
                       const needsGroup = (student as { needsGroup?: boolean }).needsGroup
-                      const transfer = isTransferStudent(
-                        externalStudentIdOf(student, dbStudent?.student_id, registrationExternalBySuffix),
+                      const transfer = transferMarkForListRow(
+                        student,
+                        dbStudent?.student_id,
+                        registrationExternalBySuffix,
                         transferIds,
                       )
                       const invitePending = (student as { invitePending?: boolean }).invitePending
@@ -1553,7 +1555,7 @@ function StudentsPage() {
                             // Confirmed-but-groupless rows have no groupId, so
                             // route to the DB profile via the matched MySQL id.
                             if (needsGroup) {
-                              const externalId = dbStudent?.student_id
+                              const externalId = dbStudent?.student_id || student.externalStudentId
                               if (externalId) {
                                 router.push(`/students/${externalId}`)
                               }
@@ -1755,7 +1757,7 @@ function StudentsPage() {
                       >
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="font-medium text-sm">{s.full_name}</span>
-                          {isTransferStudent(s.student_id, transferIds) && <TransferBadge />}
+                          {transferMarkForListRow({ phone: s.phone_number || '', externalStudentId: s.student_id }, s.student_id, registrationExternalBySuffix, transferIds) && <TransferBadge />}
                           <span className="text-xs text-muted-foreground">{s.phone_number}</span>
                           {s.city && <span className="text-xs text-muted-foreground ml-2">{s.city}</span>}
                         </div>
