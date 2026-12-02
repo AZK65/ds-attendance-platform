@@ -33,6 +33,10 @@ import { PaperExamProfileCard, type PaperExamProfileRecord } from '@/components/
 import { Rsep1ResultsSheetCard } from '@/components/Rsep1ResultsSheetCard'
 import { SaaqAttestationsCard } from '@/components/SaaqAttestationsCard'
 import { TheoryEvaluationsCard } from '@/components/TheoryEvaluationsCard'
+import { TheoryCreditForm } from '@/components/TheoryCreditForm'
+import { TransferBadge } from '@/components/TransferBadge'
+import { TruckProfileTraining } from '@/components/TruckProfileTraining'
+import { useTheoryCredit } from '@/components/use-theory-credit'
 import { ChangePhoneDialog } from '@/components/ChangePhoneDialog'
 import { InstructorSignatureDialog } from '@/components/InstructorSignatureDialog'
 
@@ -84,6 +88,7 @@ interface StudentProfile {
     id: string
     medical: string | null
     signatureImage: string | null
+    permitImage: string | null
     idImage: string | null
     submittedAt: string | null
     confirmedAt: string | null
@@ -290,6 +295,7 @@ export default function StudentProfilePage() {
   const router = useRouter()
   const queryClient = useQueryClient()
   const studentId = params.studentId as string
+  const creditQuery = useTheoryCredit(studentId)
   const [expandedInvoice, setExpandedInvoice] = useState<string | null>(null)
   const [editingBalance, setEditingBalance] = useState(false)
   const [showLms, setShowLms] = useState(false)
@@ -568,6 +574,7 @@ export default function StudentProfilePage() {
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2 min-w-0">
                 <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight break-words max-w-full">{displayName}</h1>
+                {creditQuery.data?.credit && <TransferBadge />}
                 {data?.vehicleType === 'truck' ? (
                   <Badge variant="outline" className="border-foreground/15 bg-background text-foreground font-medium shrink-0">
                     <Truck className="h-3.5 w-3.5 mr-1" /> Truck
@@ -745,6 +752,25 @@ export default function StudentProfilePage() {
 
       {data.vehicleType === 'truck' && (
         <div className="space-y-6">
+          <TruckProfileTraining
+            studentId={studentId}
+            studentName={displayName}
+            studentPhone={phone}
+            groupId={truckGroupId}
+            events={studentEvents}
+            loadingEvents={loadingEvents}
+          />
+          <TheoryCreditForm
+            studentId={studentId}
+            licences={[
+              data.registration?.permitImage
+                ? { label: 'Learner licence', src: data.registration.permitImage }
+                : null,
+              data.registration?.idImage && data.registration.idImage !== data.registration.permitImage
+                ? { label: 'Photo ID', src: data.registration.idImage }
+                : null,
+            ].filter((item): item is { label: string; src: string } => item != null)}
+          />
           <TheoryEvaluationsCard studentId={studentId} />
           <Rsep1ResultsSheetCard studentId={studentId} />
           <SaaqAttestationsCard studentId={studentId} />

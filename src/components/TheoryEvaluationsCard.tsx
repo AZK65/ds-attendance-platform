@@ -7,12 +7,14 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
+import { useTheoryCredit } from '@/components/use-theory-credit'
 import {
   masteryFromGrade,
   theorySummary,
   theorySummaryLine,
   type Mastery,
 } from '@/lib/rsep1/competencies'
+import { THEORY_ELSEWHERE_GRADES, theoryElsewhereProgress } from '@/lib/theory-credit/display'
 import { todayToronto } from '@/lib/rsep1/values'
 
 interface InstructorOption {
@@ -69,12 +71,21 @@ function parsedGrade(value: string): number | null {
   return Number.isInteger(numeric) && numeric >= 0 && numeric <= 100 ? numeric : null
 }
 
-export function TheoryEvaluationsCard({ studentId }: { studentId: string }) {
+export function TheoryEvaluationsCard({
+  studentId,
+  previewCredit,
+}: {
+  studentId: string
+  previewCredit?: { previousSchoolName: string; theoryCompletedOn: string } | null
+}) {
+  const preview = previewCredit !== undefined
   const queryClient = useQueryClient()
   const [rows, setRows] = useState<DraftRow[] | null>(null)
   const [syncedAt, setSyncedAt] = useState<string | null>(null)
   const [error, setError] = useState('')
   const [reason, setReason] = useState('')
+  const [showGradeForm, setShowGradeForm] = useState(false)
+  const creditQuery = useTheoryCredit(studentId, !preview)
 
   const query = useQuery<TheoryPayload>({
     queryKey: ['theory-evaluations', studentId],
@@ -84,6 +95,7 @@ export function TheoryEvaluationsCard({ studentId }: { studentId: string }) {
       if (!res.ok) throw new Error(body.message || body.error || 'Could not load theory evaluations')
       return body
     },
+    enabled: !preview,
   })
 
   const serverStamp = query.data ? `${query.data.updatedAt ?? ''}:${query.data.revisionNo}:${query.data.locked}` : null
@@ -95,6 +107,10 @@ export function TheoryEvaluationsCard({ studentId }: { studentId: string }) {
   const liveGrades = (rows || []).map(row => parsedGrade(row.grade))
   const liveLine = theorySummaryLine(theorySummary(liveGrades))
   const locked = !!query.data?.locked
+  const credit = preview ? (previewCredit ?? null) : (creditQuery.data?.credit ?? null)
+  const recordedGrades = (query.data?.competencies || []).some(row => row.gradePercent != null)
+  const elsewhereOnly = !!credit && !recordedGrades
+  const showGrades = !elsewhereOnly || showGradeForm
 
   const dirty = useMemo(() => {
     if (!query.data || !rows) return false
@@ -179,14 +195,26 @@ export function TheoryEvaluationsCard({ studentId }: { studentId: string }) {
       </CardHeader>
       <CardContent className="space-y-4">
         <div className="rounded-lg border bg-muted/40 px-3 py-2" data-testid="theory-summary">
-          <p className="text-sm font-medium">{rows ? liveLine : (query.data?.summaryLine || 'Theory Evaluations')}</p>
-          <p className="text-xs text-muted-foreground">Separate from attendance hours and from RSEP-1 completion.</p>
+          <p className="text-sm font-medium" data-testid={elsewhereOnly ? 'theory-elsewhere-grades' : undefined}>
+            {elsewhereOnly ? THEORY_ELSEWHERE_GRADES : (rows ? liveLine : (query.data?.summaryLine || 'Theory Evaluations'))}
+          </p>
+          <p className="text-xs text-muted-foreground">
+            {credit
+              ? `${theoryElsewhereProgress(credit.previousSchoolName, credit.theoryCompletedOn)}. Grades are not filled in from the other school, and the results sheet is not marked complete.`
+              : 'Separate from attendance hours and from RSEP-1 completion.'}
+          </p>
         </div>
 
         {query.isLoading && <div className="flex justify-center py-6"><Loader2 className="h-5 w-5 animate-spin text-muted-foreground" /></div>}
         {query.isError && <p className="text-sm text-destructive">{(query.error as Error).message}</p>}
 
-        {rows && (
+        {elsewhereOnly && !showGradeForm && (
+          <Button type="button" variant="outline" size="sm" onClick={() => setShowGradeForm(true)}>
+            Enter grades from this school
+          </Button>
+        )}
+
+        {showGrades && rows && (
           <div className="overflow-x-auto">
             <table className="w-full min-w-[720px] text-sm">
               <thead>
@@ -284,7 +312,7 @@ export function TheoryEvaluationsCard({ studentId }: { studentId: string }) {
 
         {error && <p className="text-sm text-destructive">{error}</p>}
 
-        <div className="flex flex-wrap items-center gap-3">
+        {showGrades && <div className="flex flex-wrap items-center gap-3">
           <Button type="button" size="sm" disabled={locked || save.isPending || !dirty} onClick={() => save.mutate()}>
             {save.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Save'}
           </Button>
@@ -294,7 +322,7 @@ export function TheoryEvaluationsCard({ studentId }: { studentId: string }) {
               {query.data.updatedByLabel ? ` by ${query.data.updatedByLabel}` : ''}
             </p>
           )}
-        </div>
+        </div>}
       </CardContent>
     </Card>
   )

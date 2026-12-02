@@ -1333,6 +1333,22 @@ model SaaqAttestationFile {
   @@index([attestationId])
 }
 
+// Theory finished at another driving school. New table only.
+// One row per MySQL roster id. This never writes grades, attendance,
+// signatures, or contracts. Proof is the learner licence already
+// collected at sign-up, not a file stored here.
+model StudentTheoryCredit {
+  id                 String   @id
+  externalStudentId  Int      @unique
+  previousSchoolName String
+  // YYYY-MM-DD
+  theoryCompletedOn  String
+  createdBy          String?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+  updatedBy          String?
+}
+
 // ── Staff agent ────────────────────────────────────────────────
 // The agent transcript is stored as two JSON blobs per chat: `steps` is what
 // the UI re-renders, `messages` is the LLM conversation used to continue with

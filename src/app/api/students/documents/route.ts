@@ -20,6 +20,8 @@ import { Rsep1Error } from '@/lib/rsep1/errors'
 import { pdfForStudent } from '@/lib/rsep1/store'
 import { attestationsExplicitlyRequested } from '@/lib/saaq-attestations/sniff'
 import { currentAttestationFiles } from '@/lib/saaq-attestations/store'
+import { THEORY_ELSEWHERE_GRADES } from '@/lib/theory-credit/display'
+import { getTheoryCredit } from '@/lib/theory-credit/store'
 
 export const runtime = 'nodejs'
 
@@ -584,11 +586,14 @@ export async function GET(request: NextRequest) {
           const class1 = await resolveClass1(String(resultsId))
           const { view, bytes } = await pdfForStudent(class1, false)
           const missing = view.competencies.filter(row => row.gradePercent == null).map(row => row.competency)
+          const credit = missing.length === 6 ? await getTheoryCredit(class1.externalStudentId).catch(() => null) : null
           addFile('Results/rsep-1-results-sheet.pdf', Buffer.from(bytes), 'application/pdf')
           notes.push({
             status: 'included',
             label: 'RSEP-1 results sheet',
-            detail: missing.length ? `Not graded: ${missing.join(', ')}` : view.status === 'draft' ? 'Draft' : undefined,
+            detail: credit
+              ? THEORY_ELSEWHERE_GRADES
+              : missing.length ? `Not graded: ${missing.join(', ')}` : view.status === 'draft' ? 'Draft' : undefined,
           })
         } catch (error) {
           if (error instanceof Rsep1Error && (error.code === 'not_class1' || error.code === 'not_found')) {
