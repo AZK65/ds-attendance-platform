@@ -1333,6 +1333,47 @@ model SaaqAttestationFile {
   @@index([attestationId])
 }
 
+// Theory finished at another driving school. New tables only.
+// One row per MySQL roster id. This never writes grades, attendance,
+// signatures, or contracts. Proof files follow the attestation upload
+// pattern: bytes are sniffed, stored as uploaded, and a replacement
+// keeps the previous file.
+model StudentTheoryCredit {
+  id                   String   @id
+  externalStudentId    Int      @unique
+  previousSchoolName   String
+  previousSchoolNumber String?
+  // YYYY-MM-DD
+  theoryCompletedOn    String
+  note                 String?
+  createdBy            String?
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+  updatedBy            String?
+  currentFileId        String?
+  files                StudentTheoryCreditFile[]
+}
+
+model StudentTheoryCreditFile {
+  id                String    @id
+  creditId          String
+  version           Int
+  storedPath        String?
+  originalName      String
+  mimeType          String
+  sizeBytes         Int
+  sha256            String
+  uploadedAt        DateTime  @default(now())
+  uploadedBySession String?
+  replacedAt        DateTime?
+  replaceReason     String?
+  deletedAt         DateTime?
+  credit            StudentTheoryCredit @relation(fields: [creditId], references: [id], onDelete: Restrict)
+
+  @@unique([creditId, version])
+  @@index([creditId])
+}
+
 // ── Staff agent ────────────────────────────────────────────────
 // The agent transcript is stored as two JSON blobs per chat: `steps` is what
 // the UI re-renders, `messages` is the LLM conversation used to continue with

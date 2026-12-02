@@ -70,6 +70,7 @@ import {
   ArrowDown,
   Truck,
   Car,
+  ArrowRightLeft,
   FileText,
   RotateCcw,
   Archive,
@@ -82,6 +83,8 @@ import { AddressAutocomplete } from '@/components/AddressAutocomplete'
 import { PhoneInput } from '@/components/PhoneInput'
 import { NewGroupWizard } from '@/components/NewGroupWizard'
 import { StudentAvatar } from '@/components/StudentAvatar'
+import { TransferBadge } from '@/components/TransferBadge'
+import { externalStudentIdOf, isTransferStudent } from '@/lib/theory-credit/display'
 
 interface StudentRecord {
   student_id: number
@@ -329,7 +332,20 @@ function StudentsPage() {
   }
 
   // All / Car / Truck filter for the active students list.
-  const [vehicleTab, setVehicleTab] = useState<'all' | 'car' | 'truck'>('all')
+  const [vehicleTab, setVehicleTab] = useState<'all' | 'car' | 'truck' | 'transfer'>('all')
+  const { data: theoryCreditsData } = useQuery<{ credits: Array<{ externalStudentId: number }> }>({
+    queryKey: ['theory-credits'],
+    queryFn: async () => {
+      const res = await fetch('/api/students/theory-credits')
+      if (!res.ok) return { credits: [] }
+      return res.json()
+    },
+    staleTime: 30_000,
+  })
+  const transferIds = useMemo(
+    () => new Set((theoryCreditsData?.credits || []).map(credit => credit.externalStudentId)),
+    [theoryCreditsData],
+  )
 
   // MySQL database search (for students not in active groups)
   const { data: dbSearchResults } = useQuery<{ students: Array<{ student_id: number; full_name: string; phone_number: string; city: string; permit_number: string }> }>({
@@ -545,7 +561,7 @@ function StudentsPage() {
   // disappear from the page just because nobody added them to a group.
   const activeStudents = useMemo(() => {
     const participants = participantsData?.participants || []
-    const byPhone = new Map<string, ParticipantWithGroup & { avatarImage?: string | null; needsGroup?: boolean; invitePending?: boolean }>()
+    const byPhone = new Map<string, ParticipantWithGroup & { avatarImage?: string | null; needsGroup?: boolean; invitePending?: boolean; externalStudentId?: number | null }>()
     for (const p of participants) {
       if (!p.phone) continue
       const existing = byPhone.get(p.phone)
@@ -603,6 +619,7 @@ function StudentsPage() {
         avatarImage: reg.avatarImage || null,
         needsGroup: true,
         confirmedAt: reg.confirmedAt,
+        externalStudentId: reg.externalId ?? null,
       })
     }
 
@@ -683,9 +700,30 @@ function StudentsPage() {
     return { all: activeStudents.length, car, truck }
   }, [activeStudents])
 
+  const registrationExternalBySuffix = useMemo(() => {
+    const map = new Map<string, number>()
+    for (const reg of confirmedRegistrations) {
+      if (reg.externalId == null) continue
+      const digits = (reg.phoneNumber || '').replace(/\D/g, '')
+      if (digits.length < 7) continue
+      map.set(digits.length >= 10 ? digits.slice(-10) : digits, reg.externalId)
+    }
+    return map
+  }, [confirmedRegistrations])
+
+  const transferCount = useMemo(() => activeStudents.filter(student => isTransferStudent(
+    externalStudentIdOf(student, dbMatches[student.phone]?.student_id, registrationExternalBySuffix),
+    transferIds,
+  )).length, [activeStudents, dbMatches, registrationExternalBySuffix, transferIds])
+
   const filteredStudents = useMemo(() => {
     let result = activeStudents
-    if (vehicleTab !== 'all') {
+    if (vehicleTab === 'transfer') {
+      result = result.filter(student => isTransferStudent(
+        externalStudentIdOf(student, dbMatches[student.phone]?.student_id, registrationExternalBySuffix),
+        transferIds,
+      ))
+    } else if (vehicleTab !== 'all') {
       result = result.filter(s =>
         vehicleTab === 'truck' ? s.vehicleType === 'truck' : s.vehicleType !== 'truck'
       )
@@ -744,7 +782,7 @@ function StudentsPage() {
       }
     })
     return sorted
-  }, [activeStudents, dbMatches, searchQuery, sortBy, classResults, vehicleTab])
+  }, [activeStudents, dbMatches, searchQuery, sortBy, classResults, vehicleTab, registrationExternalBySuffix, transferIds])
 
   // Create mutation
   const createMutation = useMutation({
@@ -1431,12 +1469,14 @@ function StudentsPage() {
                 { key: 'all', label: 'All', icon: Users, count: vehicleCounts.all },
                 { key: 'car', label: 'Car', icon: Car, count: vehicleCounts.car },
                 { key: 'truck', label: 'Truck', icon: Truck, count: vehicleCounts.truck },
+                { key: 'transfer', label: 'Transfer', icon: ArrowRightLeft, count: transferCount },
               ] as const).map(tab => {
                 const Icon = tab.icon
                 const isActive = vehicleTab === tab.key
                 return (
                   <button
                     key={tab.key}
+                    data-testid={tab.key === 'transfer' ? 'transfer-filter' : undefined}
                     onClick={() => setVehicleTab(tab.key)}
                     className={`flex items-center gap-1.5 px-3 py-2 text-sm font-medium border-b-2 -mb-px transition-colors ${
                       isActive
@@ -1474,7 +1514,9 @@ function StudentsPage() {
                 <p className="text-muted-foreground">
                   {searchQuery.trim()
                     ? <>No students match &ldquo;{searchQuery}&rdquo;</>
-                    : vehicleTab === 'truck'
+                    : vehicleTab === 'transfer'
+                      ? 'No transfer students.'
+                      : vehicleTab === 'truck'
                       ? 'No truck students yet.'
                       : vehicleTab === 'car'
                         ? 'No car students yet.'
@@ -1512,6 +1554,10 @@ function StudentsPage() {
                       const dbStudent = dbMatches[student.phone]
                       const displayName = dbStudent?.full_name || cleanName(student.name) || cleanName(student.pushName) || '-'
                       const needsGroup = (student as { needsGroup?: boolean }).needsGroup
+                      const transfer = isTransferStudent(
+                        externalStudentIdOf(student, dbStudent?.student_id, registrationExternalBySuffix),
+                        transferIds,
+                      )
                       const invitePending = (student as { invitePending?: boolean }).invitePending
                       const isNew = recentConfirmationTime(student) > 0
                       return (
@@ -1567,6 +1613,7 @@ function StudentsPage() {
                                   New
                                 </Badge>
                               )}
+                              {transfer && <TransferBadge />}
                             </div>
                           </TableCell>
                           <TableCell className="text-sm">{formatPhoneNumber(student.phone)}</TableCell>

@@ -2188,6 +2188,39 @@ export const PLATFORM_CATALOG: CatalogEntry[] = [
   },
   {
     "method": "GET",
+    "path": "/api/students/[studentId]/theory-credit",
+    "doc": "The theory-completed-elsewhere mark for one Class 1 student. Saving it does not create grades, signatures, or attendance."
+  },
+  {
+    "method": "POST",
+    "path": "/api/students/[studentId]/theory-credit",
+    "form": [
+      "previousSchoolName",
+      "previousSchoolNumber",
+      "theoryCompletedOn",
+      "note",
+      "file",
+      "reason"
+    ]
+  },
+  {
+    "method": "PUT",
+    "path": "/api/students/[studentId]/theory-credit"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/students/[studentId]/theory-credit"
+  },
+  {
+    "method": "GET",
+    "path": "/api/students/[studentId]/theory-credit/files/[fileId]",
+    "doc": "Staff download of one theory-credit proof. The id has no file extension, and the session is checked here as well as in middleware.",
+    "query": [
+      "download"
+    ]
+  },
+  {
+    "method": "GET",
     "path": "/api/students/[studentId]/theory-evaluations"
   },
   {
@@ -2329,6 +2362,11 @@ export const PLATFORM_CATALOG: CatalogEntry[] = [
       "q",
       "stats"
     ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/students/theory-credits",
+    "doc": "Staff list of students marked theory-completed at another school. Ids only, so the students page can show the Transfer badge and filter."
   },
   {
     "method": "GET",

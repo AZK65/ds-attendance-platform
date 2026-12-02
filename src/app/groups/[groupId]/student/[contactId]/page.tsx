@@ -10,6 +10,8 @@ import { InstructorSignatureDialog } from '@/components/InstructorSignatureDialo
 import { StudentSignatureDialog, type StudentSignTarget } from '@/components/StudentSignatureDialog'
 import { showStudentSignsNow, studentHasClassSignature } from '@/lib/student-sign-now'
 import { PracticalTrainingSection } from '@/components/PracticalTrainingSection'
+import { TheoryProgressReadout } from '@/components/TheoryProgressReadout'
+import { useTheoryCredit } from '@/components/use-theory-credit'
 import { summarizePractical, type UnitSignOff, type UnitSignature } from '@/lib/practical-classes'
 import { useParams, useRouter } from 'next/navigation'
 import { useState, useMemo, type ReactNode } from 'react'
@@ -704,6 +706,8 @@ function TruckJourneyCard({
     ) : <>{empty}</>
   )
 
+  const creditQuery = useTheoryCredit(rsep1StudentId || '', !!rsep1StudentId)
+  const theoryCredit = creditQuery.data?.credit ?? null
   const theoryHoursNumeric = usingTheory ? theoryProgress!.attendedNetMinutes / 60 : progress.theoryHours
   const shownTotal = Math.min(125, theoryHoursNumeric + progress.practicalHours)
   const shownPercent = Math.round((shownTotal / 125) * 100)
@@ -777,16 +781,14 @@ function TruckJourneyCard({
                   <h3 id="truck-theory-progress" className="font-semibold">Theory training</h3>
                   <p className="text-sm text-muted-foreground">In-person cohort classes at the school</p>
                 </div>
-                <div className="text-right">
-                  <p className="font-semibold tabular-nums">
-                    {usingTheory ? `${formatNet(theoryProgress!.attendedNetMinutes)} / 75 h` : `${fmtHours(progress.theoryHours)} / 75 h`}
-                  </p>
-                  <p className="text-xs text-muted-foreground">
-                    {usingTheory
-                      ? `${theoryProgress!.attendedCount} / ${theoryProgress!.requiredSessions} classes`
-                      : `${progress.theorySigned} of ${progress.theory.length} classes signed`}
-                  </p>
-                </div>
+                <TheoryProgressReadout
+                  credit={theoryCredit}
+                  hoursLabel={usingTheory ? `${formatNet(theoryProgress!.attendedNetMinutes)} / 75 h` : `${fmtHours(progress.theoryHours)} / 75 h`}
+                  detail={usingTheory
+                    ? `${theoryProgress!.attendedCount} / ${theoryProgress!.requiredSessions} classes`
+                    : `${progress.theorySigned} of ${progress.theory.length} classes signed`}
+                  hasLocalHours={usingTheory ? theoryProgress!.attendedNetMinutes > 0 : progress.theoryHours > 0}
+                />
               </div>
               {usingTheory ? (
                 <div className="space-y-3">
@@ -814,7 +816,7 @@ function TruckJourneyCard({
               ) : (
                 <SessionGrid
                   items={progress.theory}
-                  empty={<div className="rounded-lg border border-dashed p-6 text-sm text-muted-foreground">No Class 1 theory schedule found for this group.</div>}
+                  empty={<div className="rounded-lg border border-dashed p-6 text-sm text-muted-foreground">{theoryCredit ? 'Theory was completed at the previous school. No theory classes are scheduled here.' : 'No Class 1 theory schedule found for this group.'}</div>}
                 />
               )}
             </section>

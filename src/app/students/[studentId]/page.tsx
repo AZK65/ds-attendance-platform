@@ -33,6 +33,8 @@ import { PaperExamProfileCard, type PaperExamProfileRecord } from '@/components/
 import { Rsep1ResultsSheetCard } from '@/components/Rsep1ResultsSheetCard'
 import { SaaqAttestationsCard } from '@/components/SaaqAttestationsCard'
 import { TheoryEvaluationsCard } from '@/components/TheoryEvaluationsCard'
+import { TheoryCreditForm } from '@/components/TheoryCreditForm'
+import { TruckProfileTraining } from '@/components/TruckProfileTraining'
 import { ChangePhoneDialog } from '@/components/ChangePhoneDialog'
 import { InstructorSignatureDialog } from '@/components/InstructorSignatureDialog'
 
@@ -745,6 +747,15 @@ export default function StudentProfilePage() {
 
       {data.vehicleType === 'truck' && (
         <div className="space-y-6">
+          <TruckProfileTraining
+            studentId={studentId}
+            studentName={displayName}
+            studentPhone={phone}
+            groupId={truckGroupId}
+            events={studentEvents}
+            loadingEvents={loadingEvents}
+          />
+          <TheoryCreditForm studentId={studentId} />
           <TheoryEvaluationsCard studentId={studentId} />
           <Rsep1ResultsSheetCard studentId={studentId} />
           <SaaqAttestationsCard studentId={studentId} />

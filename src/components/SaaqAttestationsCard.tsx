@@ -12,6 +12,8 @@ import {
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
+import { useTheoryCredit } from '@/components/use-theory-credit'
+import { OTHER_SCHOOL_THEORY_ATTESTATION_NOTE } from '@/lib/theory-credit/display'
 
 interface FileItem {
   id: string
@@ -81,8 +83,26 @@ async function errorMessage(response: Response) {
   return body.message || body.error || 'Something went wrong'
 }
 
-export function SaaqAttestationsCard({ studentId }: { studentId: string }) {
+const EMPTY_SLOT = (kind: Slot['kind']): Slot => ({
+  kind,
+  status: 'not_received',
+  receivedOn: null,
+  current: null,
+  history: [],
+  dateChanges: [],
+})
+
+export function SaaqAttestationsCard({
+  studentId,
+  previewCredit,
+}: {
+  studentId: string
+  previewCredit?: { previousSchoolName: string; theoryCompletedOn: string } | null
+}) {
+  const preview = previewCredit !== undefined
   const queryClient = useQueryClient()
+  const creditQuery = useTheoryCredit(studentId, !preview)
+  const credit = preview ? (previewCredit ?? null) : (creditQuery.data?.credit ?? null)
   const query = useQuery<Overview>({
     queryKey: ['saaq-attestations', studentId],
     queryFn: async () => {
@@ -90,7 +110,11 @@ export function SaaqAttestationsCard({ studentId }: { studentId: string }) {
       if (!res.ok) throw new Error(await errorMessage(res))
       return res.json()
     },
+    enabled: !preview,
   })
+  const overview: Overview | undefined = preview
+    ? { externalStudentId: 0, today: '2026-12-02', slots: { theory: EMPTY_SLOT('theory'), practical: EMPTY_SLOT('practical') } }
+    : query.data
 
   const save = (view: Overview) => {
     queryClient.setQueryData(['saaq-attestations', studentId], view)
@@ -106,10 +130,16 @@ export function SaaqAttestationsCard({ studentId }: { studentId: string }) {
       <CardContent className="space-y-4">
         {query.isLoading && <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />}
         {query.isError && <p className="text-sm text-destructive">{(query.error as Error).message}</p>}
-        {query.data && (
+        {overview && (
           <div className="grid gap-4 md:grid-cols-2">
-            <SlotPanel studentId={studentId} slot={query.data.slots.theory} today={query.data.today} onSaved={save} />
-            <SlotPanel studentId={studentId} slot={query.data.slots.practical} today={query.data.today} onSaved={save} />
+            <SlotPanel
+              studentId={studentId}
+              slot={overview.slots.theory}
+              today={overview.today}
+              onSaved={save}
+              elsewhereNote={credit && overview.slots.theory.status !== 'received' ? OTHER_SCHOOL_THEORY_ATTESTATION_NOTE : null}
+            />
+            <SlotPanel studentId={studentId} slot={overview.slots.practical} today={overview.today} onSaved={save} />
           </div>
         )}
       </CardContent>
@@ -122,11 +152,13 @@ function SlotPanel({
   slot,
   today,
   onSaved,
+  elsewhereNote = null,
 }: {
   studentId: string
   slot: Slot
   today: string
   onSaved: (view: Overview) => void
+  elsewhereNote?: string | null
 }) {
   const [uploadOpen, setUploadOpen] = useState(false)
   const [dateOpen, setDateOpen] = useState(false)
@@ -147,6 +179,9 @@ function SlotPanel({
           {received ? 'Received' : 'Not received'}
         </Badge>
       </div>
+      {elsewhereNote && !received && (
+        <p className="text-sm text-muted-foreground" data-testid="saaq-elsewhere-note">{elsewhereNote}</p>
+      )}
 
       <div className="flex items-center gap-2 text-sm">
         <span className="text-muted-foreground">Date received</span>

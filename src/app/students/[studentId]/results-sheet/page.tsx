@@ -6,6 +6,8 @@ import { useParams } from 'next/navigation'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, Loader2, Lock } from 'lucide-react'
 import { TheoryEvaluationsCard } from '@/components/TheoryEvaluationsCard'
+import { useTheoryCredit } from '@/components/use-theory-credit'
+import { THEORY_ELSEWHERE_GRADES, theoryElsewhereProgress } from '@/lib/theory-credit/display'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -45,6 +47,8 @@ export default function ResultsSheetPage() {
   const params = useParams()
   const studentId = params.studentId as string
   const queryClient = useQueryClient()
+  const creditQuery = useTheoryCredit(studentId)
+  const theoryCredit = creditQuery.data?.credit ?? null
   const [draftKey, setDraftKey] = useState<string | null>(null)
   const [date, setDate] = useState('')
   const [dateCustom, setDateCustom] = useState(false)
@@ -219,11 +223,16 @@ export default function ResultsSheetPage() {
 
               <div className="space-y-2">
                 <p className="text-sm font-medium">C1–C6 from theory grades</p>
+                {theoryCredit && (
+                  <p className="text-sm" data-testid="theory-elsewhere-grades">
+                    {THEORY_ELSEWHERE_GRADES}. {theoryElsewhereProgress(theoryCredit.previousSchoolName, theoryCredit.theoryCompletedOn)}. The sheet stays incomplete until real grades are entered.
+                  </p>
+                )}
                 {THEORY_COMPETENCIES.map(item => {
                   const source = query.data?.theorySource?.[item.key]
                   const slot = query.data?.values.competencies[item.key]
                   const tip = source?.gradePercent == null
-                    ? 'From Theory Evaluations: not recorded'
+                    ? (theoryCredit ? THEORY_ELSEWHERE_GRADES : 'From Theory Evaluations: not recorded')
                     : `From Theory Evaluations: ${source.gradePercent}%${source.evaluatedOn ? ` (${source.evaluatedOn})` : ''}`
                   return (
                     <div key={item.code} className="flex flex-wrap items-center gap-3 rounded-md border px-3 py-2 text-sm" title={tip}>
