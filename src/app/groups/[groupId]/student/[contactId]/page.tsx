@@ -11,6 +11,7 @@ import { StudentSignatureDialog, type StudentSignTarget } from '@/components/Stu
 import { showStudentSignsNow, studentHasClassSignature } from '@/lib/student-sign-now'
 import { PracticalTrainingSection } from '@/components/PracticalTrainingSection'
 import { TheoryProgressReadout } from '@/components/TheoryProgressReadout'
+import { TransferBadge } from '@/components/TransferBadge'
 import { useTheoryCredit } from '@/components/use-theory-credit'
 import { summarizePractical, type UnitSignOff, type UnitSignature } from '@/lib/practical-classes'
 import { useParams, useRouter } from 'next/navigation'
@@ -1434,6 +1435,7 @@ export default function StudentDetailPage() {
     enabled: !!phone,
   })
   const resultsStudentId = groupProfileResultsStudentId(profileData?.vehicleType, profileData?.dbStudent?.student_id)
+  const headerCredit = useTheoryCredit(resultsStudentId || '', !!resultsStudentId)
 
   // Inline email editor — writes to the local SQLite Student row via the
   // MySQL studentId-keyed PATCH endpoint. Falls through to creating a
@@ -1807,6 +1809,7 @@ export default function StudentDetailPage() {
                 <div className="min-w-0">
                   <div className="flex flex-wrap min-w-0 items-center gap-2">
                     <h1 className="text-2xl sm:text-3xl font-semibold leading-tight tracking-tight break-words max-w-full">{displayName}</h1>
+                    {headerCredit.data?.credit && <TransferBadge />}
                     <Badge variant="outline" className="shrink-0 border-foreground/15 bg-background font-medium text-foreground">
                       {profileData?.vehicleType === 'truck' ? (
                         <><Truck className="mr-1 h-3.5 w-3.5" /> Truck</>

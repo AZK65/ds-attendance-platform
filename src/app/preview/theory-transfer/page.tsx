@@ -3,7 +3,7 @@
 import { Suspense } from 'react'
 import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
-import { ArrowRightLeft, Car, Truck, Users } from 'lucide-react'
+import { Car, Truck, Users } from 'lucide-react'
 import { PracticalTrainingSection } from '@/components/PracticalTrainingSection'
 import { SaaqAttestationsCard } from '@/components/SaaqAttestationsCard'
 import { TheoryCreditForm } from '@/components/TheoryCreditForm'
@@ -23,15 +23,16 @@ import type { TheoryCreditSummary } from '@/lib/theory-credit/display'
  * Nothing here reads the school database or sends a message.
  */
 
+const SAMPLE_LICENCE = 'data:image/svg+xml,' + encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" width="240" height="140"><rect width="240" height="140" fill="#f4f4f5"/><text x="16" y="40" font-family="sans-serif" font-size="14">Sample learner licence</text><text x="16" y="70" font-family="sans-serif" font-size="16">Jordan Hale</text><text x="16" y="100" font-family="sans-serif" font-size="12">Not a real person</text></svg>',
+)
+
 const SAMPLE_CREDIT: TheoryCreditSummary = {
   previousSchoolName: 'Northline Driving School',
-  previousSchoolNumber: 'TR-2048',
   theoryCompletedOn: '2026-08-15',
-  note: 'Practical classes only. Theory was finished before joining.',
   createdBy: 'Sample staff',
   createdAt: '2026-12-01T15:00:00.000Z',
   updatedAt: '2026-12-01T15:00:00.000Z',
-  proof: null,
 }
 
 const SAMPLE_BOOKING = {
@@ -84,7 +85,12 @@ function FormView() {
   return (
     <main className="mx-auto max-w-3xl bg-background p-6 text-foreground">
       <p className="mb-4 text-sm text-muted-foreground">Sample form · not a real person</p>
-      <TheoryCreditForm studentId="preview" preview initial={SAMPLE_CREDIT} />
+      <TheoryCreditForm
+        studentId="preview"
+        preview
+        initial={SAMPLE_CREDIT}
+        licences={[{ label: 'Learner licence', src: SAMPLE_LICENCE }]}
+      />
     </main>
   )
 }
@@ -117,28 +123,26 @@ function ProgressView() {
 function FilterView() {
   const tabs = [
     { key: 'all', label: 'All', icon: Users, count: 2 },
-    { key: 'car', label: 'Car', icon: Car, count: 1 },
-    { key: 'truck', label: 'Truck', icon: Truck, count: 1 },
-    { key: 'transfer', label: 'Transfer', icon: ArrowRightLeft, count: 1 },
+    { key: 'car', label: 'Car', icon: Car, count: 0 },
+    { key: 'truck', label: 'Truck', icon: Truck, count: 2 },
   ]
   return (
     <main className="mx-auto max-w-5xl bg-background p-6 text-foreground">
-      <p className="mb-4 text-sm text-muted-foreground">Sample list · not real people</p>
+      <p className="mb-4 text-sm text-muted-foreground">Sample list · not real people. Truck tab, same list as everyone else.</p>
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2 text-lg">
             <Users className="h-5 w-5" /> Active Students
-            <Badge variant="secondary">1</Badge>
+            <Badge variant="secondary">2</Badge>
           </CardTitle>
           <div className="mt-3 flex items-center gap-1 border-b">
             {tabs.map(tab => {
               const Icon = tab.icon
-              const active = tab.key === 'transfer'
+              const active = tab.key === 'truck'
               return (
                 <button
                   key={tab.key}
                   type="button"
-                  data-testid={tab.key === 'transfer' ? 'transfer-filter' : undefined}
                   className={`flex items-center gap-1.5 border-b-2 px-3 py-2 text-sm font-medium -mb-px ${
                     active ? 'border-primary text-foreground' : 'border-transparent text-muted-foreground'
                   }`}
@@ -175,6 +179,11 @@ function FilterView() {
                       No group yet
                     </Badge>
                   </TableCell>
+                </TableRow>
+                <TableRow>
+                  <TableCell className="font-medium">Avery Cole</TableCell>
+                  <TableCell>514-555-0144</TableCell>
+                  <TableCell>Truck intake</TableCell>
                 </TableRow>
               </TableBody>
             </Table>

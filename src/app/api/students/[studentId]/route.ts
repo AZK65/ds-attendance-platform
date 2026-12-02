@@ -84,6 +84,7 @@ export async function GET(
         id: registration.id,
         medical: registration.medical,
         signatureImage: registration.signatureImage,
+        permitImage: registration.permitImage,
         idImage: registration.idImage,
         submittedAt: registration.submittedAt,
         confirmedAt: registration.confirmedAt,

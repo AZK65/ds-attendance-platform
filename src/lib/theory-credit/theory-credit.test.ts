@@ -6,6 +6,7 @@ import path from 'node:path'
 import { before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import {
+  THEORY_CREDIT_PROOF,
   THEORY_ELSEWHERE_GRADES,
   externalStudentIdOf,
   formatTheoryCreditDate,
@@ -19,14 +20,7 @@ import { emptyManual, getEffectiveRsep1Values, isSheetComplete } from '../rsep1/
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..')
 const dbDir = mkdtempSync(path.join(tmpdir(), 'theory-credit-db-'))
-const fileDir = mkdtempSync(path.join(tmpdir(), 'theory-credit-files-'))
 process.env.DATABASE_URL = `file:${path.join(dbDir, 'test.db')}`
-
-const jpeg = () => Buffer.concat([
-  Buffer.from([0xff, 0xd8, 0xff, 0xe0]),
-  Buffer.from('sample-proof'.padEnd(16, ' ')),
-  Buffer.from([0xff, 0xd9]),
-])
 
 let store: typeof import('./store')
 let prisma: typeof import('../db').prisma
@@ -38,27 +32,28 @@ before(async () => {
     stdio: 'pipe',
   })
   store = await import('./store')
-  store.setTheoryCreditsRoot(fileDir)
   prisma = (await import('../db')).prisma
 })
 
-test('the migration only adds the theory-credit tables', () => {
+test('the migration only adds the school name and completion date', () => {
   const sql = readFileSync(
     path.join(root, 'prisma/migrations/20261202140000_add_student_theory_credit/migration.sql'),
     'utf8',
   )
   assert.match(sql, /CREATE TABLE "StudentTheoryCredit"/)
-  assert.match(sql, /CREATE TABLE "StudentTheoryCreditFile"/)
-  assert.equal(/DROP|RENAME|ALTER TABLE/i.test(sql), false)
+  assert.match(sql, /"previousSchoolName"/)
+  assert.match(sql, /"theoryCompletedOn"/)
+  assert.equal(/StudentTheoryCreditFile|previousSchoolNumber|currentFileId|DROP|RENAME|ALTER TABLE/i.test(sql), false)
 })
 
-test('progress wording names the school and date, and grades stay a display sentence', () => {
+test('progress wording names the school and date, and the licence is the proof', () => {
   assert.equal(formatTheoryCreditDate('2026-08-15'), 'Aug 15, 2026')
   assert.equal(
     theoryElsewhereProgress('Northline Driving School', '2026-08-15'),
     'Completed at another school (Northline Driving School, Aug 15, 2026)',
   )
   assert.equal(THEORY_ELSEWHERE_GRADES, 'Completed at another school – grades not on file')
+  assert.equal(THEORY_CREDIT_PROOF, 'Proof: learner licence presented at sign-up.')
   assert.equal(theoryProgressLabel({ credit: null, hoursLabel: '0 / 75 h' }), '0 / 75 h')
   assert.equal(
     theoryProgressLabel({
@@ -74,47 +69,28 @@ test('a theory credit does not complete the sheet or invent mastery', () => {
   assert.equal(isSheetComplete(effective), false)
   assert.equal(effective.competencies.c1.mastery, null)
   assert.equal(effective.competencies.c6.mastery, null)
-  assert.equal(effective.competencies.c7.mastery, null)
 })
 
-test('field checks reject a blank school, a bad date, and a future date', () => {
+test('field checks keep the school name and a real past date', () => {
   const now = new Date('2026-12-02T15:00:00Z')
   assert.throws(
-    () => parseTheoryCreditFields({
-      previousSchoolName: '  ',
-      previousSchoolNumber: '',
-      theoryCompletedOn: '2026-08-15',
-      note: '',
-    }, now),
+    () => parseTheoryCreditFields({ previousSchoolName: '  ', theoryCompletedOn: '2026-08-15' }, now),
     (error: unknown) => (error as TheoryCreditError).code === 'school_required',
   )
   assert.throws(
-    () => parseTheoryCreditFields({
-      previousSchoolName: 'Northline',
-      previousSchoolNumber: '',
-      theoryCompletedOn: '2026-13-01',
-      note: '',
-    }, now),
+    () => parseTheoryCreditFields({ previousSchoolName: 'Northline', theoryCompletedOn: '2026-13-01' }, now),
     (error: unknown) => (error as TheoryCreditError).code === 'invalid_date',
   )
   assert.throws(
-    () => parseTheoryCreditFields({
-      previousSchoolName: 'Northline',
-      previousSchoolNumber: '',
-      theoryCompletedOn: '2027-01-01',
-      note: '',
-    }, now),
+    () => parseTheoryCreditFields({ previousSchoolName: 'Northline', theoryCompletedOn: '2027-01-01' }, now),
     (error: unknown) => (error as TheoryCreditError).code === 'future_date',
   )
   const parsed = parseTheoryCreditFields({
     previousSchoolName: ' Northline Driving School ',
-    previousSchoolNumber: '  ',
     theoryCompletedOn: '2026-08-15',
-    note: ' Practical only. ',
   }, now)
   assert.equal(parsed.previousSchoolName, 'Northline Driving School')
-  assert.equal(parsed.previousSchoolNumber, null)
-  assert.equal(parsed.note, 'Practical only.')
+  assert.equal(parsed.theoryCompletedOn, '2026-08-15')
 })
 
 test('saving a mark does not write grades or change a signature', async () => {
@@ -128,9 +104,7 @@ test('saving a mark does not write grades or change a signature', async () => {
   })
   const fields = parseTheoryCreditFields({
     previousSchoolName: 'Northline Driving School',
-    previousSchoolNumber: 'TR-2048',
     theoryCompletedOn: '2026-08-15',
-    note: 'Practical only.',
   }, new Date('2026-12-02T15:00:00Z'))
   const saved = await store.saveTheoryCredit({
     externalStudentId: 900001,
@@ -138,9 +112,8 @@ test('saving a mark does not write grades or change a signature', async () => {
     actorLabel: 'Sample staff',
   })
   assert.equal(saved.previousSchoolName, 'Northline Driving School')
-  assert.equal(saved.previousSchoolNumber, 'TR-2048')
+  assert.equal(saved.theoryCompletedOn, '2026-08-15')
   assert.equal(saved.createdBy, 'Sample staff')
-  assert.equal(saved.proof, null)
   assert.equal(await prisma.rsep1TheoryEvaluation.count(), 0)
   const signature = await prisma.classSignature.findFirst({ where: { eventId: 'event-keep' } })
   assert.equal(signature?.signatureDataUrl, 'data:image/png;base64,abc')
@@ -154,46 +127,6 @@ test('saving a mark does not write grades or change a signature', async () => {
   assert.equal(edited.createdBy, 'Sample staff')
   assert.equal(await prisma.studentTheoryCredit.count(), 1)
 
-  const withProof = await store.uploadTheoryCreditProof({
-    externalStudentId: 900001,
-    bytes: jpeg(),
-    originalName: 'other-school.jpg',
-    actorSessionId: 'session-1',
-  })
-  assert.equal(withProof.proof?.originalName, 'other-school.jpg')
-  assert.equal(withProof.proof?.available, true)
-  await assert.rejects(
-    () => store.uploadTheoryCreditProof({
-      externalStudentId: 900001,
-      bytes: jpeg(),
-      originalName: 'replacement.jpg',
-      actorSessionId: 'session-1',
-    }),
-    (error: unknown) => (error as TheoryCreditError).code === 'reason_required',
-  )
-  await assert.rejects(
-    () => store.uploadTheoryCreditProof({
-      externalStudentId: 900001,
-      bytes: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"></svg>'),
-      originalName: 'bad.svg',
-      reason: 'Wrong file',
-      actorSessionId: 'session-1',
-    }),
-    (error: unknown) => (error as TheoryCreditError).code === 'unsupported_file',
-  )
-  const replaced = await store.uploadTheoryCreditProof({
-    externalStudentId: 900001,
-    bytes: jpeg(),
-    originalName: 'replacement.jpg',
-    reason: 'Clearer photo',
-    actorSessionId: 'session-1',
-  })
-  assert.equal(replaced.proof?.originalName, 'replacement.jpg')
-  assert.equal(await prisma.studentTheoryCreditFile.count({ where: { creditId: { not: '' } } }), 2)
-  const first = await prisma.studentTheoryCreditFile.findFirst({ orderBy: { version: 'asc' } })
-  assert.ok(first?.storedPath)
-  assert.ok(first?.replacedAt)
-
   const listed = await store.listTheoryCredits()
   assert.deepEqual(listed.map(row => row.externalStudentId), [900001])
 
@@ -205,7 +138,7 @@ test('saving a mark does not write grades or change a signature', async () => {
   assert.equal(await prisma.studentTheoryCredit.count(), 0)
 })
 
-test('the transfer list matches a roster id from the registration or the database match', () => {
+test('the name mark matches a roster id and does not depend on a separate list', () => {
   const ids = new Set([900001])
   const bySuffix = new Map([['5145550108', 900001]])
   assert.equal(isTransferStudent(900001, ids), true)
@@ -215,12 +148,6 @@ test('the transfer list matches a roster id from the registration or the databas
     externalStudentIdOf({ phone: '15145550108', externalStudentId: null }, null, bySuffix),
     900001,
   )
-  assert.equal(
-    externalStudentIdOf({ phone: '15145550108' }, 42, bySuffix),
-    42,
-  )
-  assert.equal(
-    externalStudentIdOf({ phone: '15145550108', externalStudentId: 7 }, 42, bySuffix),
-    7,
-  )
+  assert.equal(externalStudentIdOf({ phone: '15145550108' }, 42, bySuffix), 42)
+  assert.equal(externalStudentIdOf({ phone: '15145550108', externalStudentId: 7 }, 42, bySuffix), 7)
 })

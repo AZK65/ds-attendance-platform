@@ -1,13 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { actorFrom, resolveClass1 } from '@/lib/rsep1/access'
-import { actorFromRequest, staffUnauthorized } from '@/lib/saaq-attestations/http'
+import { staffUnauthorized } from '@/lib/saaq-attestations/http'
 import { theoryCreditJson } from '@/lib/theory-credit/http'
-import {
-  getTheoryCredit,
-  removeTheoryCredit,
-  saveTheoryCredit,
-  uploadTheoryCreditProof,
-} from '@/lib/theory-credit/store'
+import { getTheoryCredit, removeTheoryCredit, saveTheoryCredit } from '@/lib/theory-credit/store'
 import { parseTheoryCreditFields } from '@/lib/theory-credit/validate'
 
 export const runtime = 'nodejs'
@@ -18,7 +13,8 @@ function creditResponse(credit: Awaited<ReturnType<typeof getTheoryCredit>>) {
 }
 
 // The theory-completed-elsewhere mark for one Class 1 student.
-// Saving it does not create grades, signatures, or attendance.
+// School name and completion date only. Saving it does not create grades,
+// signatures, or attendance. Proof is the learner licence from sign-up.
 export async function GET(
   request: NextRequest,
   { params }: { params: Promise<{ studentId: string }> },
@@ -52,48 +48,6 @@ export async function PUT(
       actorLabel: actor.label,
     })
     return creditResponse(credit)
-  } catch (error) {
-    return theoryCreditJson(error)
-  }
-}
-
-export async function POST(
-  request: NextRequest,
-  { params }: { params: Promise<{ studentId: string }> },
-) {
-  const denied = await staffUnauthorized(request)
-  if (denied) return denied
-  try {
-    const { studentId } = await params
-    const ctx = await resolveClass1(studentId)
-    const form = await request.formData()
-    const fields = parseTheoryCreditFields({
-      previousSchoolName: form.get('previousSchoolName'),
-      previousSchoolNumber: form.get('previousSchoolNumber'),
-      theoryCompletedOn: form.get('theoryCompletedOn'),
-      note: form.get('note'),
-    })
-    const actor = await actorFrom(request)
-    await saveTheoryCredit({
-      externalStudentId: ctx.externalStudentId,
-      fields,
-      actorLabel: actor.label,
-    })
-    const uploaded = form.get('file')
-    if (uploaded instanceof File && uploaded.size > 0) {
-      const bytes = Buffer.from(await uploaded.arrayBuffer())
-      const proofActor = await actorFromRequest(request)
-      const reason = form.get('reason')
-      const credit = await uploadTheoryCreditProof({
-        externalStudentId: ctx.externalStudentId,
-        bytes,
-        originalName: uploaded.name || 'document',
-        reason: typeof reason === 'string' ? reason : null,
-        actorSessionId: proofActor.sessionId,
-      })
-      return creditResponse(credit)
-    }
-    return creditResponse(await getTheoryCredit(ctx.externalStudentId))
   } catch (error) {
     return theoryCreditJson(error)
   }

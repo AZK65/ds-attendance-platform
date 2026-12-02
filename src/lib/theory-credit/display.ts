@@ -8,24 +8,16 @@ export const THEORY_ELSEWHERE_GRADES = 'Completed at another school – grades n
 export const OTHER_SCHOOL_THEORY_ATTESTATION_NOTE =
   "You can upload the other school's theory attestation here. This does not hold back the practical attestation."
 
+export const THEORY_CREDIT_PROOF = 'Proof: learner licence presented at sign-up.'
+
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 
 export interface TheoryCreditSummary {
   previousSchoolName: string
-  previousSchoolNumber: string | null
   theoryCompletedOn: string
-  note: string | null
   createdBy: string | null
   createdAt: string
   updatedAt: string
-  proof: {
-    id: string
-    originalName: string
-    mimeType: string
-    sizeBytes: number
-    uploadedAt: string
-    available: boolean
-  } | null
 }
 
 export function formatTheoryCreditDate(ymd: string): string {

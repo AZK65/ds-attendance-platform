@@ -70,7 +70,6 @@ import {
   ArrowDown,
   Truck,
   Car,
-  ArrowRightLeft,
   FileText,
   RotateCcw,
   Archive,
@@ -332,7 +331,7 @@ function StudentsPage() {
   }
 
   // All / Car / Truck filter for the active students list.
-  const [vehicleTab, setVehicleTab] = useState<'all' | 'car' | 'truck' | 'transfer'>('all')
+  const [vehicleTab, setVehicleTab] = useState<'all' | 'car' | 'truck'>('all')
   const { data: theoryCreditsData } = useQuery<{ credits: Array<{ externalStudentId: number }> }>({
     queryKey: ['theory-credits'],
     queryFn: async () => {
@@ -711,19 +710,9 @@ function StudentsPage() {
     return map
   }, [confirmedRegistrations])
 
-  const transferCount = useMemo(() => activeStudents.filter(student => isTransferStudent(
-    externalStudentIdOf(student, dbMatches[student.phone]?.student_id, registrationExternalBySuffix),
-    transferIds,
-  )).length, [activeStudents, dbMatches, registrationExternalBySuffix, transferIds])
-
   const filteredStudents = useMemo(() => {
     let result = activeStudents
-    if (vehicleTab === 'transfer') {
-      result = result.filter(student => isTransferStudent(
-        externalStudentIdOf(student, dbMatches[student.phone]?.student_id, registrationExternalBySuffix),
-        transferIds,
-      ))
-    } else if (vehicleTab !== 'all') {
+    if (vehicleTab !== 'all') {
       result = result.filter(s =>
         vehicleTab === 'truck' ? s.vehicleType === 'truck' : s.vehicleType !== 'truck'
       )
@@ -782,7 +771,7 @@ function StudentsPage() {
       }
     })
     return sorted
-  }, [activeStudents, dbMatches, searchQuery, sortBy, classResults, vehicleTab, registrationExternalBySuffix, transferIds])
+  }, [activeStudents, dbMatches, searchQuery, sortBy, classResults, vehicleTab])
 
   // Create mutation
   const createMutation = useMutation({
@@ -1469,14 +1458,12 @@ function StudentsPage() {
                 { key: 'all', label: 'All', icon: Users, count: vehicleCounts.all },
                 { key: 'car', label: 'Car', icon: Car, count: vehicleCounts.car },
                 { key: 'truck', label: 'Truck', icon: Truck, count: vehicleCounts.truck },
-                { key: 'transfer', label: 'Transfer', icon: ArrowRightLeft, count: transferCount },
               ] as const).map(tab => {
                 const Icon = tab.icon
                 const isActive = vehicleTab === tab.key
                 return (
                   <button
                     key={tab.key}
-                    data-testid={tab.key === 'transfer' ? 'transfer-filter' : undefined}
                     onClick={() => setVehicleTab(tab.key)}
                     className={`flex items-center gap-1.5 px-3 py-2 text-sm font-medium border-b-2 -mb-px transition-colors ${
                       isActive
@@ -1514,9 +1501,7 @@ function StudentsPage() {
                 <p className="text-muted-foreground">
                   {searchQuery.trim()
                     ? <>No students match &ldquo;{searchQuery}&rdquo;</>
-                    : vehicleTab === 'transfer'
-                      ? 'No transfer students.'
-                      : vehicleTab === 'truck'
+                    : vehicleTab === 'truck'
                       ? 'No truck students yet.'
                       : vehicleTab === 'car'
                         ? 'No car students yet.'
@@ -1768,9 +1753,10 @@ function StudentsPage() {
                         className="flex items-center justify-between p-2 rounded-lg hover:bg-accent/50 cursor-pointer transition-colors"
                         onClick={() => router.push(`/students/${s.student_id}`)}
                       >
-                        <div>
+                        <div className="flex flex-wrap items-center gap-2">
                           <span className="font-medium text-sm">{s.full_name}</span>
-                          <span className="text-xs text-muted-foreground ml-2">{s.phone_number}</span>
+                          {isTransferStudent(s.student_id, transferIds) && <TransferBadge />}
+                          <span className="text-xs text-muted-foreground">{s.phone_number}</span>
                           {s.city && <span className="text-xs text-muted-foreground ml-2">{s.city}</span>}
                         </div>
                         <Badge variant="outline" className="text-xs">DB Only</Badge>

@@ -7,33 +7,30 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { Textarea } from '@/components/ui/textarea'
 import { useTheoryCredit } from '@/components/use-theory-credit'
-import type { TheoryCreditSummary } from '@/lib/theory-credit/display'
+import { THEORY_CREDIT_PROOF, type TheoryCreditSummary } from '@/lib/theory-credit/display'
 import { todayToronto } from '@/lib/rsep1/values'
 
-function fileHref(studentId: string, fileId: string) {
-  return `/api/students/${encodeURIComponent(studentId)}/theory-credit/files/${fileId}`
+export interface SignupLicence {
+  label: string
+  src: string
 }
 
 export function TheoryCreditForm({
   studentId,
+  licences = [],
   preview = false,
   initial = null,
 }: {
   studentId: string
+  licences?: SignupLicence[]
   preview?: boolean
   initial?: TheoryCreditSummary | null
 }) {
   const queryClient = useQueryClient()
   const query = useTheoryCredit(studentId, !preview)
   const [schoolName, setSchoolName] = useState(initial?.previousSchoolName || '')
-  const [schoolNumber, setSchoolNumber] = useState(initial?.previousSchoolNumber || '')
   const [completedOn, setCompletedOn] = useState(initial?.theoryCompletedOn || '')
-  const [note, setNote] = useState(initial?.note || '')
-  const [reason, setReason] = useState('')
-  const [file, setFile] = useState<File | null>(null)
-  const [fileKey, setFileKey] = useState(0)
   const [error, setError] = useState('')
   const [savedNote, setSavedNote] = useState('')
   const [busy, setBusy] = useState(false)
@@ -46,11 +43,7 @@ export function TheoryCreditForm({
     const credit = query.data.credit
     setSyncedAt(serverStamp)
     setSchoolName(credit?.previousSchoolName || '')
-    setSchoolNumber(credit?.previousSchoolNumber || '')
     setCompletedOn(credit?.theoryCompletedOn || '')
-    setNote(credit?.note || '')
-    setReason('')
-    setFile(null)
   }
 
   const applySaved = (credit: TheoryCreditSummary | null) => {
@@ -75,65 +68,29 @@ export function TheoryCreditForm({
       setError('Enter the date theory was completed')
       return
     }
-    if (file && live?.proof?.available && !reason.trim()) {
-      setError('A reason is required to replace the file')
-      return
-    }
     if (preview) {
       applySaved({
         previousSchoolName: schoolName.trim(),
-        previousSchoolNumber: schoolNumber.trim() || null,
         theoryCompletedOn: completedOn,
-        note: note.trim() || null,
         createdBy: initial?.createdBy ?? 'Sample staff',
         createdAt: initial?.createdAt ?? new Date().toISOString(),
         updatedAt: new Date().toISOString(),
-        proof: file ? {
-          id: 'preview-file',
-          originalName: file.name,
-          mimeType: file.type || 'application/octet-stream',
-          sizeBytes: file.size,
-          uploadedAt: new Date().toISOString(),
-          available: false,
-        } : (live?.proof ?? null),
       })
-      setFile(null)
-      setFileKey(key => key + 1)
-      setReason('')
       return
     }
     setBusy(true)
     try {
-      const res = file
-        ? await fetch(`/api/students/${studentId}/theory-credit`, {
-            method: 'POST',
-            body: (() => {
-              const form = new FormData()
-              form.set('previousSchoolName', schoolName.trim())
-              form.set('previousSchoolNumber', schoolNumber.trim())
-              form.set('theoryCompletedOn', completedOn)
-              form.set('note', note.trim())
-              form.set('file', file)
-              if (reason.trim()) form.set('reason', reason.trim())
-              return form
-            })(),
-          })
-        : await fetch(`/api/students/${studentId}/theory-credit`, {
-            method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              previousSchoolName: schoolName.trim(),
-              previousSchoolNumber: schoolNumber.trim(),
-              theoryCompletedOn: completedOn,
-              note: note.trim(),
-            }),
-          })
+      const res = await fetch(`/api/students/${studentId}/theory-credit`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          previousSchoolName: schoolName.trim(),
+          theoryCompletedOn: completedOn,
+        }),
+      })
       const body = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(body.message || body.error || 'Could not save')
       applySaved(body.credit ?? null)
-      setFile(null)
-      setFileKey(key => key + 1)
-      setReason('')
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not save')
     } finally {
@@ -148,9 +105,7 @@ export function TheoryCreditForm({
     setSavedNote('')
     if (preview) {
       setSchoolName('')
-      setSchoolNumber('')
       setCompletedOn('')
-      setNote('')
       applySaved(null)
       return
     }
@@ -160,9 +115,7 @@ export function TheoryCreditForm({
       const body = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(body.message || body.error || 'Could not remove the mark')
       setSchoolName('')
-      setSchoolNumber('')
       setCompletedOn('')
-      setNote('')
       applySaved(null)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not remove the mark')
@@ -176,8 +129,7 @@ export function TheoryCreditForm({
       <CardHeader>
         <CardTitle className="text-xl">Theory completed at another school</CardTitle>
         <p className="text-base text-muted-foreground">
-          Use this when the student finished theory elsewhere and is here for practical classes only.
-          It does not fill in grades.
+          School name and the date theory was completed. This does not fill in grades.
         </p>
         {live?.createdBy && (
           <p className="text-sm text-muted-foreground">Marked by {live.createdBy}.</p>
@@ -200,16 +152,6 @@ export function TheoryCreditForm({
           />
         </div>
         <div className="space-y-2">
-          <Label htmlFor="theory-credit-number" className="text-base">School number</Label>
-          <Input
-            id="theory-credit-number"
-            value={schoolNumber}
-            onChange={event => setSchoolNumber(event.target.value)}
-            className="h-12 text-base md:text-base"
-            autoComplete="off"
-          />
-        </div>
-        <div className="space-y-2">
           <Label htmlFor="theory-credit-date" className="text-base">Date theory was completed</Label>
           <Input
             id="theory-credit-date"
@@ -220,47 +162,27 @@ export function TheoryCreditForm({
             className="h-12 text-base md:text-base"
           />
         </div>
-        <div className="space-y-2">
-          <Label htmlFor="theory-credit-note" className="text-base">Note</Label>
-          <Textarea
-            id="theory-credit-note"
-            value={note}
-            onChange={event => setNote(event.target.value)}
-            className="min-h-28 text-base md:text-base"
-          />
-        </div>
-        <div className="space-y-2">
-          <Label htmlFor="theory-credit-file" className="text-base">Proof, optional</Label>
-          <p className="text-sm text-muted-foreground">PDF or photo. 10 MB maximum. Leave empty to keep the current file.</p>
-          {live?.proof && (
-            <p className="text-base" data-testid="theory-credit-proof">
-              Current file: {live.proof.originalName}
-              {live.proof.available && (
-                <>
-                  {' '}
-                  <a className="underline" href={fileHref(studentId, live.proof.id)} target="_blank" rel="noopener">View</a>
-                </>
-              )}
-            </p>
-          )}
-          <Input
-            id="theory-credit-file"
-            key={fileKey}
-            type="file"
-            accept=".pdf,.jpg,.jpeg,.png,.webp,.heic,.heif,application/pdf,image/jpeg,image/png,image/webp,image/heic"
-            className="h-12 text-base md:text-base"
-            onChange={event => setFile(event.target.files?.[0] || null)}
-          />
-          {live?.proof && (
-            <div className="space-y-2">
-              <Label htmlFor="theory-credit-reason" className="text-base">Reason, if replacing the file</Label>
-              <Input
-                id="theory-credit-reason"
-                value={reason}
-                onChange={event => setReason(event.target.value)}
-                className="h-12 text-base md:text-base"
-              />
+
+        <div className="space-y-3" data-testid="theory-credit-proof">
+          <p className="text-base">{THEORY_CREDIT_PROOF}</p>
+          {licences.length > 0 ? (
+            <div className="flex flex-wrap gap-4">
+              {licences.map(licence => (
+                <a
+                  key={licence.label}
+                  href={licence.src}
+                  target="_blank"
+                  rel="noopener"
+                  className="block max-w-48"
+                >
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={licence.src} alt={licence.label} className="max-h-32 rounded-md border object-contain" />
+                  <span className="mt-1 block text-sm underline">View {licence.label.toLowerCase()}</span>
+                </a>
+              ))}
             </div>
+          ) : (
+            <p className="text-sm text-muted-foreground">No learner licence was saved with this registration.</p>
           )}
         </div>
 
