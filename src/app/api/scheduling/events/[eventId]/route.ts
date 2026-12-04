@@ -14,6 +14,7 @@ import {
 } from '@/lib/group-theory-schedule'
 import { enforceCarClassGap } from '@/lib/car-class-gap-enforce'
 import { prisma } from '@/lib/db'
+import { teamupSnapshotSubcalendar } from '@/lib/teamup-snapshot'
 
 const BASE_URL = 'https://api.teamup.com'
 
@@ -121,6 +122,7 @@ export async function PUT(
             endDt: updatedEvent.end_dt,
             notes: updatedEvent.notes || '',
             lastSeen: new Date(),
+            ...teamupSnapshotSubcalendar(updatedEvent.subcalendar_ids),
           },
           create: {
             eventId: String(eventId),
@@ -128,6 +130,7 @@ export async function PUT(
             startDt: updatedEvent.start_dt,
             endDt: updatedEvent.end_dt,
             notes: updatedEvent.notes || '',
+            ...teamupSnapshotSubcalendar(updatedEvent.subcalendar_ids),
           },
         })
       } else {

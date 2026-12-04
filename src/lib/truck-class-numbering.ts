@@ -2,16 +2,11 @@ import { expandPracticalClasses, isCountablePracticalBooking } from '@/lib/pract
 import { torontoWallTimeToUtc } from '@/lib/truck-reminders'
 import type { StudentCalendarEvent } from '@/lib/student-calendar-history'
 
+export { truckEventIdentity } from '@/lib/truck-event-identity'
+
 export function truckClassRange(first: number | null | undefined, last?: number | null): string {
   if (!first) return '?'
   return last && last > first ? `${first}-${last}` : String(first)
-}
-
-export function truckEventIdentity(event: Pick<StudentCalendarEvent, 'notes' | 'title'>) {
-  const notes = (event.notes || '').replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]*>/g, '')
-  const phone = (notes.match(/Phone:\s*([+\d ().-]+)/i)?.[1] || '').replace(/\D/g, '').slice(-10)
-  const studentName = notes.match(/Student:\s*([^\n]+)/i)?.[1]?.trim() || event.title.split(/\s+-\s+/)[1]?.trim() || ''
-  return { phone, studentName }
 }
 
 export function isPracticalEvent(event: StudentCalendarEvent): boolean {
