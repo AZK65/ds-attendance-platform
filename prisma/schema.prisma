@@ -702,6 +702,11 @@ model TeamupEventSnapshot {
   startDt   String
   endDt     String
   notes     String   @default("")
+  // First Teamup sub-calendar, when the event had one. Null on rows saved
+  // before this column. Additive only — nothing here is renamed or dropped.
+  // The truck progress page uses it to name the instructor when the live
+  // calendar is unavailable.
+  subcalendarId Int?
   lastSeen  DateTime @default(now())
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

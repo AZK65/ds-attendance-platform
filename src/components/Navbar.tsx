@@ -5,7 +5,7 @@ import Image from 'next/image'
 import { usePathname } from 'next/navigation'
 import { useTheme } from 'next-themes'
 import { motion, AnimatePresence } from 'motion/react'
-import { Home, Users, Award, Receipt, UserPlus, MessageCircle, Sun, Moon, BarChart3, Target, Monitor, Settings, GraduationCap, MoreHorizontal, ChevronDown, Search } from 'lucide-react'
+import { Home, Users, Award, Receipt, UserPlus, MessageCircle, Sun, Moon, BarChart3, Target, Monitor, Settings, GraduationCap, MoreHorizontal, ChevronDown, Search, Truck } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
 import {
   DropdownMenu,
@@ -24,6 +24,7 @@ const PRIMARY_ITEMS = [
   { href: '/scheduling', label: 'Schedule', icon: Home },
   { href: '/groups', label: 'Groups', icon: Users },
   { href: '/students', label: 'Students', icon: UserPlus },
+  { href: '/truck-progress', label: 'Truck progress', icon: Truck },
   { href: '/certificate', label: 'Certificates', icon: Award },
   { href: '/invoice', label: 'Invoices', icon: Receipt },
   { href: '/inbox', label: 'Inbox', icon: MessageCircle },

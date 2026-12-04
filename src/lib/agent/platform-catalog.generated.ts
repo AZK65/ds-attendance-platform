@@ -2350,6 +2350,11 @@ export const PLATFORM_CATALOG: CatalogEntry[] = [
   },
   {
     "method": "GET",
+    "path": "/api/students/truck-progress",
+    "doc": "Read-only Class 1 practical progress for every truck student. Done, booked, and the 25-class total follow the truck journey. Nothing on this route creates or edits lessons, attendance, or signatures."
+  },
+  {
+    "method": "GET",
     "path": "/api/theory/progress",
     "doc": "GET /api/theory/progress?groupId=&phone= Class 1 theory progress from TheorySession. Practical hours are not included.",
     "query": [

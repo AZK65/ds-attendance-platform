@@ -12,6 +12,7 @@ import {
 } from '@/lib/group-theory-schedule'
 import { recordTheorySessionTimeChange } from '@/lib/theory-session-sync'
 import { CLASS1_THEORY_REQUIRED_SESSIONS } from '@/lib/theory-hours'
+import { teamupSnapshotSubcalendar } from '@/lib/teamup-snapshot'
 import { staffTheorySavePlan } from '@/lib/schedule-notify-plan'
 import {
   consumeScheduleSuppression,
@@ -249,6 +250,7 @@ export async function PUT(
         endDt: updated.end_dt,
         notes: updated.notes || '',
         lastSeen: new Date(),
+        ...teamupSnapshotSubcalendar(updated.subcalendar_ids),
       },
       create: {
         eventId: String(updated.id),
@@ -256,6 +258,7 @@ export async function PUT(
         startDt: updated.start_dt,
         endDt: updated.end_dt,
         notes: updated.notes || '',
+        ...teamupSnapshotSubcalendar(updated.subcalendar_ids),
       },
     })
 
@@ -413,6 +416,7 @@ export async function PATCH(
             endDt: updated.end_dt,
             notes: updated.notes || '',
             lastSeen: new Date(),
+            ...teamupSnapshotSubcalendar(updated.subcalendar_ids),
           },
           create: {
             eventId: String(updated.id),
@@ -420,6 +424,7 @@ export async function PATCH(
             startDt: updated.start_dt,
             endDt: updated.end_dt,
             notes: updated.notes || '',
+            ...teamupSnapshotSubcalendar(updated.subcalendar_ids),
           },
         })
         if (suppressionId) {

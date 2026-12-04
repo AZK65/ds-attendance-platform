@@ -16,6 +16,7 @@ import {
 } from '@/lib/schedule-notify-suppression'
 import { recordTheorySessionTimeChange } from '@/lib/theory-session-sync'
 import { planTruckReminder, truckReminderMatchesSession, truckSessionFromEvent } from '@/lib/truck-reminders'
+import { teamupSnapshotSubcalendar } from '@/lib/teamup-snapshot'
 
 const BASE_URL = 'https://api.teamup.com'
 
@@ -420,6 +421,7 @@ export async function POST() {
               endDt: event.end_dt,
               notes: event.notes || '',
               lastSeen: new Date(),
+              ...teamupSnapshotSubcalendar(event.subcalendar_ids),
             },
           })
         } else {
@@ -438,6 +440,7 @@ export async function POST() {
             startDt: event.start_dt,
             endDt: event.end_dt,
             notes: event.notes || '',
+            ...teamupSnapshotSubcalendar(event.subcalendar_ids),
           },
         })
       }
