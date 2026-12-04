@@ -68,15 +68,17 @@ test('the suggestions line never flashes on screen while an answer is arriving',
   assert.equal(visibleWhileStreaming('See [[the list]] below'), 'See [[the list]] below')
 })
 
-test('reasoning effort defaults to low and only takes known values', () => {
+test('thinking is off for Claude, low for models that always think, and can be overridden', () => {
   const before = process.env.AGENT_REASONING_EFFORT
   try {
     delete process.env.AGENT_REASONING_EFFORT
-    assert.equal(reasoningEffort(), 'low')
+    assert.equal(reasoningEffort('anthropic/claude-haiku-5.5'), 'none')
+    assert.equal(reasoningEffort('x-ai/grok-4.7'), 'low')
+    assert.equal(reasoningEffort('openai/gpt-5.6-luna'), 'low')
     process.env.AGENT_REASONING_EFFORT = 'Medium'
-    assert.equal(reasoningEffort(), 'medium')
+    assert.equal(reasoningEffort('anthropic/claude-haiku-5.5'), 'medium')
     process.env.AGENT_REASONING_EFFORT = 'lots'
-    assert.equal(reasoningEffort(), 'low')
+    assert.equal(reasoningEffort('x-ai/grok-4.7'), 'low')
   } finally {
     if (before === undefined) delete process.env.AGENT_REASONING_EFFORT
     else process.env.AGENT_REASONING_EFFORT = before
