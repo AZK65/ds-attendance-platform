@@ -1354,6 +1354,32 @@ model StudentTheoryCredit {
   updatedBy          String?
 }
 
+// Planned practical pace for one Class 1 student. New table only.
+// Hours per week the school expects this student to drive. It does not
+// create lessons. One row per MySQL roster id.
+model StudentPracticalPace {
+  id                String   @id @default(cuid())
+  externalStudentId Int      @unique
+  hoursPerWeek      Float
+  updatedBy         String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+}
+
+// Days the school is closed for practical planning. New table only.
+// Dates are America/Toronto calendar days, inclusive. The projected
+// finish date skips them. Booked lessons are left on their real dates.
+model SchoolClosure {
+  id        String   @id @default(cuid())
+  startDate String
+  endDate   String
+  label     String   @default("")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([startDate])
+}
+
 // ── Staff agent ────────────────────────────────────────────────
 // The agent transcript is stored as two JSON blobs per chat: `steps` is what
 // the UI re-renders, `messages` is the LLM conversation used to continue with

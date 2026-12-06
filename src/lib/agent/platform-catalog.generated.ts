@@ -2037,6 +2037,20 @@ export const PLATFORM_CATALOG: CatalogEntry[] = [
     ]
   },
   {
+    "method": "GET",
+    "path": "/api/settings/school-closures",
+    "doc": "Closed dates the practical finish date skips. Does not move booked lessons."
+  },
+  {
+    "method": "POST",
+    "path": "/api/settings/school-closures"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/settings/school-closures/[id]",
+    "doc": "Removes one closed-date range. Does not delete lessons."
+  },
+  {
     "method": "POST",
     "path": "/api/students",
     "body": [
@@ -2110,6 +2124,19 @@ export const PLATFORM_CATALOG: CatalogEntry[] = [
   {
     "method": "GET",
     "path": "/api/students/[studentId]/medical-pdf"
+  },
+  {
+    "method": "GET",
+    "path": "/api/students/[studentId]/practical-pace",
+    "doc": "Planned practical hours per week for one Class 1 student. Saving a number does not create or change lessons."
+  },
+  {
+    "method": "PUT",
+    "path": "/api/students/[studentId]/practical-pace"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/students/[studentId]/practical-pace"
   },
   {
     "method": "GET",

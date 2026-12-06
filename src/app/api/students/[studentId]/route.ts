@@ -19,9 +19,25 @@ export async function GET(
   }
 
   try {
-    // Fetch from MySQL
-    const dbStudent = await getStudentById(id)
+    // Fetch from MySQL. A Class 1 registration can still open a profile when
+    // that database has no row, so the practical plan is reachable in dev
+    // and after a roster miss. Class 5 keeps the not-found response.
+    let dbStudent: Awaited<ReturnType<typeof getStudentById>> = null
+    try {
+      dbStudent = await getStudentById(id)
+    } catch (error) {
+      console.error('[students] school database unavailable')
+      // A missing dev connection can still open a Class 1 registration.
+      // A production outage keeps the error so empty invoices are not shown as fact.
+      if (process.env.NODE_ENV !== 'production') {
+        const local = await localTruckProfile(id)
+        if (local) return NextResponse.json(local)
+      }
+      throw error
+    }
     if (!dbStudent) {
+      const local = await localTruckProfile(id)
+      if (local) return NextResponse.json(local)
       return NextResponse.json({ error: 'Student not found' }, { status: 404 })
     }
 
@@ -215,5 +231,66 @@ export async function PATCH(
       { error: 'Failed to update student', details: error instanceof Error ? error.message : 'Unknown error' },
       { status: 500 }
     )
+  }
+}
+
+async function localTruckProfile(externalStudentId: number) {
+  const registration = await prisma.studentRegistration.findFirst({
+    where: { externalId: externalStudentId, vehicleType: 'truck', status: { in: ['confirmed', 'submitted'] } },
+    orderBy: { createdAt: 'desc' },
+  })
+  if (!registration) return null
+  const digits = (registration.phoneNumber || '').replace(/\D/g, '')
+  const phoneSearch = digits.length >= 10 ? digits.slice(-10) : digits
+  const memberships = phoneSearch.length >= 7
+    ? await prisma.groupMember.findMany({
+        where: { phone: { contains: phoneSearch } },
+        include: { group: { select: { id: true, name: true, moduleNumber: true } } },
+      })
+    : []
+  return {
+    student: {
+      student_id: externalStudentId,
+      full_name: registration.fullName || 'Student',
+      phone_number: registration.phoneNumber || '',
+      permit_number: registration.permitNumber || '',
+      full_address: registration.fullAddress || '',
+      city: registration.city || '',
+      postal_code: registration.postalCode || '',
+      email: registration.email || '',
+      dob: registration.dob || '',
+      status: 'Active',
+      contract_number: 0,
+      user_defined_contract_number: null,
+    },
+    vehicleType: 'truck',
+    registration: {
+      id: registration.id,
+      medical: registration.medical,
+      signatureImage: registration.signatureImage,
+      permitImage: registration.permitImage,
+      idImage: registration.idImage,
+      submittedAt: registration.submittedAt,
+      confirmedAt: registration.confirmedAt,
+    },
+    localStudent: null,
+    invoices: [],
+    groups: memberships.map(member => ({
+      groupId: member.groupId,
+      groupName: member.group.name,
+      moduleNumber: member.group.moduleNumber,
+    })),
+    exams: [],
+    paperExams: [],
+    summary: {
+      totalInvoiced: 0,
+      totalPaid: 0,
+      openBalance: 0,
+      creditBalance: 0,
+      needsReview: false,
+      invoiceCount: 0,
+      certificateCount: 0,
+      groupCount: memberships.length,
+    },
   }
 }

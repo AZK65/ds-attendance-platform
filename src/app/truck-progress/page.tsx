@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from 'react'
 import Link from 'next/link'
-import { useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { AlertTriangle, Loader2, Search, Truck } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -10,6 +10,14 @@ import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { TransferBadge } from '@/components/TransferBadge'
 import { cn } from '@/lib/utils'
+import {
+  currentPaceHoursPerWeek,
+  formatProjectionDate,
+  PACE_PRESETS,
+  parsePaceHours,
+  projectPracticalFinish,
+  weeksLeftLabel,
+} from '@/lib/truck-finish-projection'
 import {
   practicalBarParts,
   TRUCK_PROGRESS_STATUSES,
@@ -19,7 +27,18 @@ import {
   type TruckProgressStudent,
 } from '@/lib/truck-practical-progress'
 
-type SortKey = 'most' | 'least' | 'name' | 'next'
+type SortKey = 'most' | 'least' | 'name' | 'next' | 'finish'
+type PaceChoice = 'student' | number
+
+function paceText(hours: number): string {
+  return Number.isInteger(hours) ? String(hours) : String(hours)
+}
+
+function chosenPace(student: TruckProgressStudent, choice: PaceChoice, now: Date): number | null {
+  if (typeof choice === 'number') return choice
+  if (student.plannedHoursPerWeek != null) return student.plannedHoursPerWeek
+  return currentPaceHoursPerWeek(student.signedClassStarts, now)
+}
 
 const statusTone: Record<TruckPracticalStatus, string> = {
   not_started: 'border-border bg-muted text-muted-foreground',
@@ -64,6 +83,57 @@ function formatWhen(iso: string, now: Date): string {
   return `${date}, ${time}`
 }
 
+function ProjectedFinish({
+  student,
+  choice,
+  now,
+  closures,
+}: {
+  student: TruckProgressStudent
+  choice: PaceChoice
+  now: Date
+  closures: TruckProgressPayload['closures']
+}) {
+  const pace = chosenPace(student, choice, now)
+  const projection = projectPracticalFinish({
+    signedStarts: student.signedClassStarts,
+    scheduledStarts: student.scheduledClassStarts,
+    now,
+    paceHoursPerWeek: pace,
+    closures,
+    roadTestAt: student.roadTestAt,
+  })
+  const usingSaved = choice === 'student' && student.plannedHoursPerWeek != null
+  const caption = typeof choice === 'number'
+    ? `at ${paceText(choice)} h/week`
+    : usingSaved
+      ? `saved ${paceText(student.plannedHoursPerWeek || 0)} h/week`
+      : pace == null
+        ? 'current pace'
+        : `current ${paceText(pace)} h/week`
+  return (
+    <div className="min-w-0 lg:w-56 lg:shrink-0" data-testid="projected-finish">
+      <p className="text-xs text-muted-foreground">Projected finish</p>
+      <p className="font-medium tabular-nums">{projection.finishDate ? formatProjectionDate(projection.finishDate) : 'Not enough data'}</p>
+      <p className="text-xs text-muted-foreground">
+        {projection.finished
+          ? 'Hours complete'
+          : projection.remainingHours === 0 && projection.finishDate
+            ? 'Already booked'
+            : projection.weeksLeft != null && pace != null
+              ? weeksLeftLabel(projection.weeksLeft, pace)
+              : caption}
+        {choice === 'student' && projection.weeksLeft != null ? (usingSaved ? ' · saved plan' : ' · recent pace') : ''}
+      </p>
+      {projection.afterRoadTest && (
+        <Badge variant="outline" data-testid="after-road-test" className="mt-1 border-amber-300 bg-amber-50 text-amber-950">
+          <AlertTriangle className="h-3 w-3" /> After road test
+        </Badge>
+      )}
+    </div>
+  )
+}
+
 function ProgressBar({ student }: { student: TruckProgressStudent }) {
   const parts = practicalBarParts(student.done, student.booked, student.programTotal)
   const width = (count: number) => `${(count / student.programTotal) * 100}%`
@@ -91,6 +161,13 @@ export default function TruckProgressPage() {
   const [groupId, setGroupId] = useState('all')
   const [instructorId, setInstructorId] = useState('all')
   const [sort, setSort] = useState<SortKey>('most')
+  const [paceChoice, setPaceChoice] = useState<PaceChoice>('student')
+  const [customPace, setCustomPace] = useState('')
+  const [closureStart, setClosureStart] = useState('')
+  const [closureEnd, setClosureEnd] = useState('')
+  const [closureLabel, setClosureLabel] = useState('')
+  const [closureMessage, setClosureMessage] = useState<string | null>(null)
+  const queryClient = useQueryClient()
 
   const { data, isLoading, isError, refetch, isFetching } = useQuery<TruckProgressPayload>({
     queryKey: ['truck-progress'],
@@ -147,12 +224,55 @@ export default function TruckProgressPage() {
         const bTime = b.nextLessonAt ? new Date(b.nextLessonAt).getTime() : Number.POSITIVE_INFINITY
         return aTime - bTime || byName(a, b)
       }
+      if (sort === 'finish') {
+        const closures = data?.closures || []
+        const finishOf = (student: TruckProgressStudent) => projectPracticalFinish({
+          signedStarts: student.signedClassStarts,
+          scheduledStarts: student.scheduledClassStarts,
+          now,
+          paceHoursPerWeek: chosenPace(student, paceChoice, now),
+          closures,
+          roadTestAt: student.roadTestAt,
+        }).finishDate || '9999-99-99'
+        return finishOf(a).localeCompare(finishOf(b)) || byName(a, b)
+      }
       return b.done - a.done || byName(a, b)
     })
     return rows
-  }, [scoped, status, stuckOnly, sort])
+  }, [scoped, status, stuckOnly, sort, paceChoice, data?.closures, now])
 
   const hasNoGroup = (data?.students || []).some(student => student.groups.length === 0)
+  const saveClosure = useMutation({
+    mutationFn: async () => {
+      const res = await fetch('/api/settings/school-closures', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ startDate: closureStart, endDate: closureEnd || closureStart, label: closureLabel }),
+      })
+      const body = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(body.message || 'Could not add the closed dates')
+    },
+    onSuccess: async () => {
+      setClosureStart('')
+      setClosureEnd('')
+      setClosureLabel('')
+      setClosureMessage(null)
+      await queryClient.invalidateQueries({ queryKey: ['truck-progress'] })
+    },
+    onError: (error: Error) => setClosureMessage(error.message),
+  })
+  const removeClosure = useMutation({
+    mutationFn: async (id: string) => {
+      const res = await fetch(`/api/settings/school-closures/${id}`, { method: 'DELETE' })
+      const body = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(body.message || 'Could not remove the closed dates')
+    },
+    onSuccess: async () => {
+      setClosureMessage(null)
+      await queryClient.invalidateQueries({ queryKey: ['truck-progress'] })
+    },
+    onError: (error: Error) => setClosureMessage(error.message),
+  })
 
   return (
     <main className="mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 sm:py-8" data-testid="truck-progress-page">
@@ -180,6 +300,7 @@ export default function TruckProgressPage() {
             <p>Booked is a practical class still ahead that is not signed yet. The grey part of the bar is the rest of the {data?.programTotal ?? 25}-class program.</p>
             <p>Not started means no signed class. In progress is 1 to 24. Ready for road test is all {data?.programTotal ?? 25} signed, before the road exam starts. Done is all {data?.programTotal ?? 25} signed and the road exam time has passed.</p>
             <p>Stuck means the student has started, is not done, has nothing booked, and has no signed class in the last {data?.stuckDays ?? 14} days.</p>
+            <p>Projected finish counts signed hours as done and keeps booked lessons on their dates. Hours still left start the day after the last booked lesson, or tomorrow, at the chosen hours per week. Closed dates are skipped. Current pace needs a signed class in the last 4 weeks with at least 7 days since the first of those classes.</p>
           </div>
         </details>
       </div>
@@ -189,6 +310,51 @@ export default function TruckProgressPage() {
           The live calendar did not respond. Booked lessons are from the last saved copy.
         </p>
       )}
+
+      <div className="mb-4 flex flex-col gap-2" data-testid="pace-picker">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-sm font-medium">Plan at</span>
+          <Button
+            type="button"
+            size="sm"
+            variant={paceChoice === 'student' ? 'default' : 'outline'}
+            aria-pressed={paceChoice === 'student'}
+            onClick={() => { setPaceChoice('student'); setCustomPace('') }}
+          >
+            Saved or current
+          </Button>
+          {PACE_PRESETS.map(hours => (
+            <Button
+              key={hours}
+              type="button"
+              size="sm"
+              variant={paceChoice === hours ? 'default' : 'outline'}
+              aria-pressed={paceChoice === hours}
+              onClick={() => { setPaceChoice(hours); setCustomPace('') }}
+            >
+              {hours} h
+            </Button>
+          ))}
+          <Input
+            type="number"
+            inputMode="decimal"
+            min={0.5}
+            max={40}
+            step={0.5}
+            value={customPace}
+            aria-label="Custom hours per week for every student"
+            placeholder="Custom"
+            className="w-28"
+            onChange={event => {
+              const next = event.target.value
+              setCustomPace(next)
+              const parsed = parsePaceHours(next)
+              if (parsed != null) setPaceChoice(parsed)
+            }}
+          />
+        </div>
+        <p className="text-xs text-muted-foreground">This pace is only for this screen. It does not change anyone’s saved plan or their bookings.</p>
+      </div>
 
       <div className="mb-4 flex gap-2 overflow-x-auto pb-1" role="group" aria-label="Filter by status">
         {TRUCK_PROGRESS_STATUSES.map(key => {
@@ -272,9 +438,31 @@ export default function TruckProgressPage() {
             <SelectItem value="least">Least done</SelectItem>
             <SelectItem value="name">Name</SelectItem>
             <SelectItem value="next">Next lesson</SelectItem>
+            <SelectItem value="finish">Projected finish</SelectItem>
           </SelectContent>
         </Select>
       </div>
+
+      <details className="mb-5 rounded-xl border bg-card p-4" data-testid="school-closures">
+        <summary className="cursor-pointer text-sm font-medium">Closed dates</summary>
+        <p className="mt-2 text-sm text-muted-foreground">Unbooked hours skip these days. Lessons already on the calendar stay where they are.</p>
+        <ul className="mt-3 space-y-2">
+          {(data?.closures || []).length === 0 && <li className="text-sm text-muted-foreground">No closed dates.</li>}
+          {(data?.closures || []).map(closure => (
+            <li key={closure.id} className="flex flex-wrap items-center justify-between gap-2 text-sm">
+              <span>{closure.label || 'Closed'} · {closure.startDate}{closure.endDate !== closure.startDate ? ` to ${closure.endDate}` : ''}</span>
+              <Button type="button" size="sm" variant="outline" onClick={() => removeClosure.mutate(closure.id)}>Remove</Button>
+            </li>
+          ))}
+        </ul>
+        <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-[1fr_1fr_1fr_auto]">
+          <Input type="date" aria-label="Closure start" value={closureStart} onChange={event => setClosureStart(event.target.value)} />
+          <Input type="date" aria-label="Closure end" value={closureEnd} onChange={event => setClosureEnd(event.target.value)} />
+          <Input aria-label="Closure label" placeholder="Label" value={closureLabel} onChange={event => setClosureLabel(event.target.value)} />
+          <Button type="button" onClick={() => saveClosure.mutate()} disabled={!closureStart || saveClosure.isPending}>Add</Button>
+        </div>
+        {closureMessage && <p className="mt-2 text-sm text-destructive">{closureMessage}</p>}
+      </details>
 
       {isLoading ? (
         <div className="flex items-center justify-center gap-2 py-16 text-muted-foreground">
@@ -299,7 +487,7 @@ export default function TruckProgressPage() {
           <ul className="space-y-3">
             {visible.map(student => (
               <li key={student.id} data-testid="truck-progress-row" className="rounded-xl border bg-card p-4">
-                <div className="flex flex-col gap-4 md:flex-row md:items-center">
+                <div className="flex flex-col gap-4 lg:flex-row lg:items-center">
                   <div className="min-w-0 md:w-72 md:shrink-0">
                     <div className="flex flex-wrap items-center gap-2">
                       {student.profileHref ? (
@@ -355,6 +543,7 @@ export default function TruckProgressPage() {
                       </p>
                     )}
                   </div>
+                  <ProjectedFinish student={student} choice={paceChoice} now={now} closures={data?.closures || []} />
                 </div>
               </li>
             ))}
