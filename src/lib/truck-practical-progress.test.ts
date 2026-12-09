@@ -107,7 +107,7 @@ test('an upcoming lesson clears the stuck flag', () => {
   assert.equal(progress.booked, 1)
 })
 
-test('25 signed classes are ready for the road test until the exam date has passed', () => {
+test('25 signed classes stay ready for the road test until both exam parts are recorded as passed', () => {
   const bookings = Array.from({ length: 25 }, (_, index) => booking(`c${index}`, `2026-06-${String((index % 27) + 1).padStart(2, '0')}T15:00:00.000Z`, 2))
   const signatures = bookings.map(item => signed(item.id))
   const ready = buildTruckPracticalProgress({
@@ -128,7 +128,7 @@ test('25 signed classes are ready for the road test until the exam date has pass
   assert.equal(ready.stuck, false)
   assert.equal(ready.booked, 0)
 
-  const done = buildTruckPracticalProgress({
+  const waiting = buildTruckPracticalProgress({
     now: NOW,
     bookings,
     signatures,
@@ -140,9 +140,57 @@ test('25 signed classes are ready for the road test until the exam date has pass
       notes: 'Exam: Laval',
     }],
   })
-  assert.equal(done.status, 'done')
-  assert.equal(done.stuck, false)
-  assert.equal(done.roadTestUpcoming, false)
+  assert.equal(waiting.status, 'ready_for_road_test')
+
+  const passed = buildTruckPracticalProgress({
+    now: NOW,
+    bookings,
+    signatures,
+    examResults: [{
+      eventId: 'exam',
+      examDate: '2026-11-20',
+      inspectionPassed: true,
+      practicalPassed: true,
+      recordedAt: '2026-11-20T18:00:00.000Z',
+    }],
+  })
+  assert.equal(passed.status, 'done')
+  assert.equal(passed.examBadge, 'Passed')
+})
+
+test('a booked lesson with nothing signed yet is in progress', () => {
+  const progress = buildTruckPracticalProgress({
+    now: NOW,
+    bookings: [booking('soon', '2026-12-10T15:00:00.000Z', 2)],
+    signatures: [],
+  })
+  assert.equal(progress.done, 0)
+  assert.equal(progress.booked, 1)
+  assert.equal(progress.status, 'in_progress')
+})
+
+test('one passed exam part means a retake for the other part', () => {
+  const progress = buildTruckPracticalProgress({
+    now: NOW,
+    bookings: [booking('old', '2026-11-01T15:00:00.000Z', 2)],
+    signatures: [signed('old')],
+    roadExams: [{
+      id: 'exam-next',
+      title: 'Truck Exam (Auto) - Riley Okonkwo',
+      start: '2026-12-20T15:00:00.000Z',
+      end: '2026-12-20T16:00:00.000Z',
+    }],
+    examResults: [{
+      eventId: 'exam-old',
+      examDate: '2026-11-15',
+      inspectionPassed: true,
+      practicalPassed: false,
+      recordedAt: '2026-11-15T18:00:00.000Z',
+    }],
+  })
+  assert.equal(progress.status, 'retake_needed')
+  assert.equal(progress.examBadge, 'Retake: Practical')
+  assert.equal(progress.retakeBooked, true)
 })
 
 test('a past road exam does not mark an unfinished student done', () => {

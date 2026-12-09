@@ -1366,6 +1366,27 @@ model StudentPracticalPace {
   updatedAt         DateTime @updatedAt
 }
 
+// One recorded sitting of a Class 1 road exam. New table only.
+// Inspection and practical are separate. A later exam is a new row.
+// Nothing here changes bookings, signatures, or grades.
+model TruckExamAttempt {
+  id                String   @id @default(cuid())
+  eventId           String
+  externalStudentId Int?
+  studentPhone      String
+  studentName       String
+  // America/Toronto calendar day of the exam, YYYY-MM-DD.
+  examDate          String
+  inspectionPassed  Boolean
+  practicalPassed   Boolean
+  recordedAt        DateTime @default(now())
+  recordedBy        String?
+
+  @@unique([eventId, studentPhone])
+  @@index([studentPhone])
+  @@index([externalStudentId])
+}
+
 // Days the school is closed for practical planning. New table only.
 // Dates are America/Toronto calendar days, inclusive. The projected
 // finish date skips them. Booked lessons are left on their real dates.

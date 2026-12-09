@@ -44,6 +44,7 @@ const statusTone: Record<TruckPracticalStatus, string> = {
   not_started: 'border-border bg-muted text-muted-foreground',
   in_progress: 'border-blue-200 bg-blue-50 text-blue-800 dark:border-blue-900 dark:bg-blue-950/30 dark:text-blue-200',
   ready_for_road_test: 'border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200',
+  retake_needed: 'border-rose-200 bg-rose-50 text-rose-900 dark:border-rose-900 dark:bg-rose-950/30 dark:text-rose-100',
   done: 'border-green-200 bg-green-50 text-green-800 dark:border-green-900 dark:bg-green-950/30 dark:text-green-200',
 }
 
@@ -199,6 +200,7 @@ export default function TruckProgressPage() {
       not_started: 0,
       in_progress: 0,
       ready_for_road_test: 0,
+      retake_needed: 0,
       done: 0,
     }
     let stuck = 0
@@ -298,7 +300,7 @@ export default function TruckProgressPage() {
           <div className="mt-2 max-w-2xl space-y-1 text-sm leading-relaxed">
             <p>Done is a practical class with the student’s signature, the same rule as the truck journey. A 4 hour booking is two classes.</p>
             <p>Booked is a practical class still ahead that is not signed yet. The grey part of the bar is the rest of the {data?.programTotal ?? 25}-class program.</p>
-            <p>Not started means no signed class. In progress is 1 to 24. Ready for road test is all {data?.programTotal ?? 25} signed, before the road exam starts. Done is all {data?.programTotal ?? 25} signed and the road exam time has passed.</p>
+            <p>Not started means nothing signed and nothing booked. A future booking counts as in progress. Ready for road test is all {data?.programTotal ?? 25} signed, with no exam result yet. Done means both Inspection and Practical were passed. One part short is Retake needed.</p>
             <p>Stuck means the student has started, is not done, has nothing booked, and has no signed class in the last {data?.stuckDays ?? 14} days.</p>
             <p>Projected finish counts signed hours as done and keeps booked lessons on their dates. Hours still left start the day after the last booked lesson, or tomorrow, at the chosen hours per week. Closed dates are skipped. Current pace needs a signed class in the last 4 weeks with at least 7 days since the first of those classes.</p>
           </div>
@@ -516,6 +518,11 @@ export default function TruckProgressPage() {
                     <span className={cn('mt-2 inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-medium', statusTone[student.status])}>
                       {TRUCK_PROGRESS_STATUS_LABEL[student.status]}
                     </span>
+                    {student.examBadge && (
+                      <span className={cn('mt-2 ms-2 inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-medium', student.status === 'done' ? statusTone.done : statusTone.retake_needed)}>
+                        {student.examBadge}
+                      </span>
+                    )}
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="mb-1.5 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">

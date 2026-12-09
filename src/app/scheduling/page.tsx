@@ -57,6 +57,8 @@ import {
   Pencil,
 } from 'lucide-react'
 import { Checkbox } from '@/components/ui/checkbox'
+import { TruckStudentNameField } from '@/components/TruckStudentNameField'
+import { TruckExamResultDialog } from '@/components/TruckExamResultDialog'
 import { motion, AnimatePresence } from 'motion/react'
 import Link from 'next/link'
 import { ContactSearchAutocomplete, type StudentGroupInfo } from '@/components/ContactSearchAutocomplete'
@@ -172,6 +174,7 @@ interface TruckClassRow {
   endTime: string
   isExam: boolean
   examLocation: string
+  examPart: 'inspection' | 'practical' | 'both'
   classNumber: number | null
   classNumberEnd?: number | null
 }
@@ -188,6 +191,7 @@ const emptyTruckRow = (classNumber: number | null = null): TruckClassRow => ({
   endTime: '11:00',
   isExam: false,
   examLocation: '',
+  examPart: 'both',
   classNumber,
 })
 
@@ -360,6 +364,23 @@ function SchedulingPage() {
   const [truckNotifyStatus, setTruckNotifyStatus] = useState<null | 'sending' | 'sent' | 'partial' | 'failed'>(null)
   const [truckStep, setTruckStep] = useState<'form' | 'preview'>('form')
   const [truckDuplicateError, setTruckDuplicateError] = useState<string[] | null>(null)
+  const [recordExam, setRecordExam] = useState<{ eventId: string; studentName: string; studentPhone: string; examDate: string } | null>(null)
+  const [truckExamSuggestion, setTruckExamSuggestion] = useState<Record<string, 'inspection' | 'practical' | 'both'>>({})
+
+  useEffect(() => {
+    const digits = truckForm.studentPhone.replace(/\D/g, '')
+    const phone = digits.length >= 10 ? digits.slice(-10) : ''
+    if (!showTruckDialog || !phone || truckExamSuggestion[phone]) return
+    let cancelled = false
+    fetch(`/api/scheduling/truck-exam-result?phone=${encodeURIComponent(phone)}`)
+      .then(res => res.ok ? res.json() : null)
+      .then(data => {
+        if (cancelled || !data?.nextPart) return
+        setTruckExamSuggestion(prev => ({ ...prev, [phone]: data.nextPart }))
+      })
+      .catch(() => {})
+    return () => { cancelled = true }
+  }, [showTruckDialog, truckForm.studentPhone, truckExamSuggestion])
 
   // Auto-open create dialog or event detail when navigated with URL params
   useEffect(() => {
@@ -1335,6 +1356,7 @@ function SchedulingPage() {
         endTime: lastClass?.endTime || '10:00',
         isExam: false,
         examLocation: '',
+        examPart: 'both',
         classNumber: lastNum + 1,
       }
       return { ...prev, classes: [...prev.classes, newRow] }
@@ -1504,6 +1526,7 @@ function SchedulingPage() {
             endTime: c.endTime,
             isExam: c.isExam,
             examLocation: c.isExam ? c.examLocation : null,
+            examPart: c.isExam ? c.examPart : null,
             classNumber: c.isExam ? null : c.classNumber,
           })),
         }),
@@ -1594,6 +1617,7 @@ function SchedulingPage() {
           endTime: endDt.toTimeString().slice(0, 5),
           isExam,
           examLocation: examLoc,
+          examPart: (stripHtml(ev.notes || '').match(/ExamPart:\s*(inspection|practical|both)/i)?.[1]?.toLowerCase() as 'inspection' | 'practical' | 'both') || 'both',
           classNumber: isExam ? null : classNum,
           classNumberEnd: Number(stripHtml(ev.notes || '').match(/ClassNumberEnd:\s*(\d+)/)?.[1]) || classNum,
         }
@@ -1621,6 +1645,7 @@ function SchedulingPage() {
           endTime: endDt.toTimeString().slice(0, 5),
           isExam,
           examLocation: examLoc,
+          examPart: (stripHtml(ev.notes || '').match(/ExamPart:\s*(inspection|practical|both)/i)?.[1]?.toLowerCase() as 'inspection' | 'practical' | 'both') || 'both',
           classNumber: isExam ? null : classNum,
           classNumberEnd: Number(stripHtml(ev.notes || '').match(/ClassNumberEnd:\s*(\d+)/)?.[1]) || classNum,
         }
@@ -3253,6 +3278,21 @@ function SchedulingPage() {
                   <div className="flex items-center gap-2 p-3 rounded-lg border-2 bg-red-50 border-red-400">
                     <Truck className="h-5 w-5 text-red-600" />
                     <span className="font-medium text-red-800">Truck Exam</span>
+                    {startDt.getTime() <= Date.now() && phone && studentName && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => setRecordExam({
+                          eventId: String(selectedEvent.id),
+                          studentName,
+                          studentPhone: phone,
+                          examDate: selectedEvent.start_dt.slice(0, 10),
+                        })}
+                      >
+                        Record result
+                      </Button>
+                    )}
                     {examLocation && (
                       <span className="ml-auto inline-flex items-center gap-1 px-2 py-0.5 rounded text-sm font-medium bg-red-100 text-red-800">
                         <MapPin className="h-3.5 w-3.5" />
@@ -3541,6 +3581,17 @@ function SchedulingPage() {
         </DialogContent>
       </Dialog>
 
+      {recordExam && (
+        <TruckExamResultDialog
+          open
+          onOpenChange={open => { if (!open) setRecordExam(null) }}
+          eventId={recordExam.eventId}
+          studentName={recordExam.studentName}
+          studentPhone={recordExam.studentPhone}
+          examDate={recordExam.examDate}
+        />
+      )}
+
       {/* Truck Class Dialog (Form + Preview steps) */}
       <Dialog open={showTruckDialog} onOpenChange={(open) => {
         if (!open) { setShowTruckDialog(false); setTruckStep('form') }
@@ -3567,10 +3618,10 @@ function SchedulingPage() {
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
                     <Label>Student Name</Label>
-                    <Input
-                      value={truckForm.studentName}
-                      onChange={(e) => setTruckForm(prev => ({ ...prev, studentName: e.target.value }))}
-                      placeholder="Enter student name"
+                    <TruckStudentNameField
+                      name={truckForm.studentName}
+                      onNameChange={studentName => setTruckForm(prev => ({ ...prev, studentName }))}
+                      onPick={student => setTruckForm(prev => ({ ...prev, studentName: student.name, studentPhone: student.phone }))}
                     />
                   </div>
                   <div>
@@ -3650,10 +3701,13 @@ function SchedulingPage() {
                                   checked={cls.isExam}
                                   onCheckedChange={(checked) => {
                                     if (checked) {
-                                      updateTruckClass(idx, { isExam: true, examLocation: cls.examLocation || '', classNumber: null })
+                                      const digits = truckForm.studentPhone.replace(/\D/g, '')
+                                      const phone = digits.length >= 10 ? digits.slice(-10) : ''
+                                      const suggested = phone ? (truckExamSuggestion[phone] || 'both') : 'both'
+                                      updateTruckClass(idx, { isExam: true, examLocation: cls.examLocation || '', examPart: suggested, classNumber: null })
                                     } else {
                                       const lastNum = truckForm.classes.filter((c, i) => i !== idx && !c.isExam && c.classNumber != null).reduce((max, c) => Math.max(max, c.classNumber!), 0)
-                                      updateTruckClass(idx, { isExam: false, examLocation: '', classNumber: lastNum + 1 })
+                                      updateTruckClass(idx, { isExam: false, examLocation: '', examPart: 'both', classNumber: lastNum + 1 })
                                     }
                                   }}
                                 />
@@ -3698,7 +3752,20 @@ function SchedulingPage() {
                               />
                             </div>
                             {cls.isExam && (
-                              <div>
+                              <div className="col-span-3 sm:col-span-4 grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                <Select
+                                  value={cls.examPart}
+                                  onValueChange={val => updateTruckClass(idx, { examPart: val as 'inspection' | 'practical' | 'both' })}
+                                >
+                                  <SelectTrigger className="text-xs h-8" aria-label="Exam part">
+                                    <SelectValue placeholder="Which part" />
+                                  </SelectTrigger>
+                                  <SelectContent>
+                                    <SelectItem value="both">Inspection and practical</SelectItem>
+                                    <SelectItem value="inspection">Inspection only</SelectItem>
+                                    <SelectItem value="practical">Practical only</SelectItem>
+                                  </SelectContent>
+                                </Select>
                                 <Select
                                   value={cls.examLocation}
                                   onValueChange={(val) => updateTruckClass(idx, { examLocation: val })}

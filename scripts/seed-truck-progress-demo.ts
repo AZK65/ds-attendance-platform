@@ -39,6 +39,9 @@ interface DemoStudent {
   future: Array<{ daysAhead: number; hours: number }>
   roadTestDays: number | null
   transferSchool?: string
+  pastExam?: { daysAgo: number; inspection: boolean; practical: boolean; recordAttempt?: boolean }
+  /** Record both parts passed against an already-past road-test snapshot. */
+  passedRoadTest?: boolean
 }
 
 const MARCH = 'demo-truck-march'
@@ -102,6 +105,7 @@ const students: DemoStudent[] = [
     past: [{ daysAgo: 40, hours: 4 }, { daysAgo: 30, hours: 4 }, { daysAgo: 21, hours: 4 }],
     future: [],
     roadTestDays: null,
+    pastExam: { daysAgo: 6, inspection: true, practical: false },
   },
   {
     key: 'riley',
@@ -113,6 +117,7 @@ const students: DemoStudent[] = [
     past: [{ daysAgo: 36, hours: 4 }, { daysAgo: 28, hours: 4 }, { daysAgo: 18, hours: 4 }, { daysAgo: 10, hours: 4 }],
     future: [{ daysAhead: 5, hours: 2 }, { daysAhead: 8, hours: 2 }, { daysAhead: 12, hours: 2 }],
     roadTestDays: null,
+    pastExam: { daysAgo: 1, inspection: false, practical: false, recordAttempt: false },
   },
   {
     key: 'avery',
@@ -141,19 +146,21 @@ const students: DemoStudent[] = [
     ],
     future: [],
     roadTestDays: -12,
+    passedRoadTest: true,
   },
 ]
 
 async function main() {
   const demoPhones = [...students.map(student => student.phone), '5145550197', '5145550198', '5145550199']
   const eventIds = students.flatMap(student => {
-    const count = student.past.length + student.future.length + (student.roadTestDays == null ? 0 : 1)
+    const count = student.past.length + student.future.length + (student.roadTestDays == null ? 0 : 1) + (student.pastExam ? 1 : 0)
     return Array.from({ length: count }, (_, index) => `demo-${student.key}-${index}`)
   })
 
   await prisma.classSignature.deleteMany({ where: { eventId: { in: eventIds } } })
   await prisma.teamupEventSnapshot.deleteMany({ where: { eventId: { in: eventIds } } })
   await prisma.studentTheoryCredit.deleteMany({ where: { externalStudentId: { in: students.map(student => student.externalId) } } })
+  await prisma.truckExamAttempt.deleteMany({ where: { externalStudentId: { in: students.map(student => student.externalId) } } })
   await prisma.studentPracticalPace.deleteMany({ where: { externalStudentId: { in: students.map(student => student.externalId) } } })
   await prisma.schoolClosure.deleteMany({ where: { label: 'Holiday week' } })
   await prisma.groupMember.deleteMany({ where: { groupId: { in: [MARCH, JUNE, 'demo-car-phase'] } } })
@@ -248,6 +255,7 @@ async function main() {
     if (student.roadTestDays != null) {
       const start = iso(student.roadTestDays, 14)
       const eventId = `demo-${student.key}-${index}`
+      index += 1
       await prisma.teamupEventSnapshot.create({
         data: {
           eventId,
@@ -260,9 +268,57 @@ async function main() {
             `Student: ${student.name}`,
             `Phone: 1${student.phone}`,
             'Exam: Laval',
+            'ExamPart: both',
           ].join('\n'),
         },
       })
+      if (student.passedRoadTest && student.roadTestDays != null && student.roadTestDays < 0) {
+        await prisma.truckExamAttempt.create({
+          data: {
+            eventId,
+            studentPhone: student.phone,
+            studentName: student.name,
+            examDate: start.slice(0, 10),
+            inspectionPassed: true,
+            practicalPassed: true,
+            externalStudentId: student.externalId,
+          },
+        })
+      }
+    }
+    if (student.pastExam) {
+      const start = iso(-student.pastExam.daysAgo, 14)
+      const eventId = `demo-${student.key}-${index}`
+      index += 1
+      await prisma.teamupEventSnapshot.create({
+        data: {
+          eventId,
+          title: `Truck Exam (Auto) - ${student.name}`,
+          startDt: start,
+          endDt: endIso(start, 1),
+          subcalendarId: student.subcalendarId,
+          notes: [
+            'TruckClass: yes',
+            `Student: ${student.name}`,
+            `Phone: 1${student.phone}`,
+            'Exam: Laval',
+            'ExamPart: both',
+          ].join('\n'),
+        },
+      })
+      if (student.pastExam.recordAttempt !== false) {
+        await prisma.truckExamAttempt.create({
+          data: {
+            eventId,
+            studentPhone: student.phone,
+            studentName: student.name,
+            examDate: start.slice(0, 10),
+            inspectionPassed: student.pastExam.inspection,
+            practicalPassed: student.pastExam.practical,
+            externalStudentId: student.externalId,
+          },
+        })
+      }
     }
   }
 
