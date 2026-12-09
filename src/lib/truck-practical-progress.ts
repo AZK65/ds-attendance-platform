@@ -39,14 +39,14 @@ import {
 } from '@/lib/practical-classes'
 import { namesEqual } from '@/lib/student-match'
 import { truckEventIdentity } from '@/lib/truck-event-identity'
-import { summarizeExamAttempts, type ExamAttemptInput } from '@/lib/truck-exam-result'
+import { retakeBookedBadge, summarizeExamAttempts, type ExamAttemptInput } from '@/lib/truck-exam-result'
 
 export const TRUCK_PRACTICAL_PROGRAM_TOTAL = CLASS1_PRACTICAL_CLASS_COUNT
 export const TRUCK_PRACTICAL_PROGRAM_HOURS = CLASS1_PRACTICAL_HOURS
 export const TRUCK_STUCK_DAYS = 14
 export const TRUCK_STUCK_WINDOW_MS = TRUCK_STUCK_DAYS * 24 * 60 * 60 * 1000
 
-export const TRUCK_PROGRESS_STATUSES = ['not_started', 'in_progress', 'ready_for_road_test', 'retake_needed', 'done'] as const
+export const TRUCK_PROGRESS_STATUSES = ['not_started', 'in_progress', 'ready_for_road_test', 'retake_needed', 'retake_booked', 'done'] as const
 export type TruckPracticalStatus = (typeof TRUCK_PROGRESS_STATUSES)[number]
 
 export const TRUCK_PROGRESS_STATUS_LABEL: Record<TruckPracticalStatus, string> = {
@@ -54,6 +54,7 @@ export const TRUCK_PROGRESS_STATUS_LABEL: Record<TruckPracticalStatus, string> =
   in_progress: 'In progress',
   ready_for_road_test: 'Ready for road test',
   retake_needed: 'Retake needed',
+  retake_booked: 'Retake booked',
   done: 'Done',
 }
 
@@ -87,6 +88,12 @@ export interface TruckPracticalProgress {
   examBadge: string | null
   missingExamParts: Array<'inspection' | 'practical'>
   retakeBooked: boolean
+  /** Soonest future exam after the latest failed attempt. Old bookings have no exam part; any exam counts. */
+  retakeExamAt: string | null
+  retakeBookedLabel: string | null
+  /** Soonest of the next practical class and, when a retake is booked, that exam. */
+  nextBookingAt: string | null
+  nextBookingKind: 'lesson' | 'retake_exam' | null
   /** Starts of signed practical classes, oldest first. */
   signedClassStarts: string[]
   /** Starts of future practical classes that are not signed, soonest first. */
@@ -111,6 +118,17 @@ export function practicalBarParts(done: number, booked: number, total = TRUCK_PR
 function timeOf(iso: string): number {
   const ms = new Date(iso).getTime()
   return Number.isFinite(ms) ? ms : Number.NaN
+}
+
+function torontoDay(iso: string): string {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Toronto',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(new Date(iso))
+  const get = (type: Intl.DateTimeFormatPartTypes) => parts.find(part => part.type === type)?.value || ''
+  return `${get('year')}-${get('month')}-${get('day')}`
 }
 
 function plusHours(start: string, hours: number): string {
@@ -212,8 +230,19 @@ export function buildTruckPracticalProgress(input: {
 
   const programTotal = TRUCK_PRACTICAL_PROGRAM_TOTAL
   const examOutcome = summarizeExamAttempts(input.examResults || [])
+  // A future exam after the failed attempt is the retake. Bookings made before
+  // exam parts existed have no ExamPart line, and the part is not required:
+  // the booking is assumed to cover whatever is still outstanding. The sitting
+  // that was just recorded does not count as its own retake.
+  const failed = examOutcome.latest && !examOutcome.passed ? examOutcome.latest : null
+  const retakeExam = failed
+    ? exams
+      .filter(exam => exam.id !== failed.eventId && timeOf(exam.start) > nowMs && torontoDay(exam.start) > failed.examDate)
+      .sort((a, b) => timeOf(a.start) - timeOf(b.start))[0] || null
+    : null
   let status: TruckPracticalStatus
   if (examOutcome.passed) status = 'done'
+  else if (retakeExam) status = 'retake_booked'
   else if (examOutcome.latest) status = 'retake_needed'
   else if (done >= programTotal) status = 'ready_for_road_test'
   else if (done > 0 || booked > 0) status = 'in_progress'
@@ -223,6 +252,13 @@ export function buildTruckPracticalProgress(input: {
   const recentCompletion = lastCompletedMs > nowMs - TRUCK_STUCK_WINDOW_MS
   const somethingBooked = booked > 0 || !!upcomingExam
   const stuck = started && !somethingBooked && !recentCompletion
+
+  let nextBookingAt = nextLessonAt
+  let nextBookingKind: 'lesson' | 'retake_exam' | null = nextLessonAt ? 'lesson' : null
+  if (retakeExam && (!nextLessonAt || timeOf(retakeExam.start) <= nextLessonMs)) {
+    nextBookingAt = retakeExam.start
+    nextBookingKind = 'retake_exam'
+  }
 
   return {
     done,
@@ -240,7 +276,11 @@ export function buildTruckPracticalProgress(input: {
     instructorIds: [...instructorIds].sort((a, b) => a - b),
     examBadge: examOutcome.badge,
     missingExamParts: examOutcome.missingParts,
-    retakeBooked: status === 'retake_needed' && !!upcomingExam,
+    retakeBooked: !!retakeExam,
+    retakeExamAt: retakeExam?.start || null,
+    retakeBookedLabel: retakeExam ? retakeBookedBadge(examOutcome.missingParts, retakeExam.start) : null,
+    nextBookingAt,
+    nextBookingKind,
     signedClassStarts: signedClassStarts.sort((a, b) => timeOf(a) - timeOf(b)),
     scheduledClassStarts: scheduledClassStarts.sort((a, b) => timeOf(a) - timeOf(b)),
   }
@@ -318,6 +358,10 @@ export interface TruckProgressStudent {
   examBadge: string | null
   missingExamParts: Array<'inspection' | 'practical'>
   retakeBooked: boolean
+  retakeExamAt: string | null
+  retakeBookedLabel: string | null
+  nextBookingAt: string | null
+  nextBookingKind: 'lesson' | 'retake_exam' | null
   examAttempts: Array<{ eventId: string; examDate: string; inspectionPassed: boolean; practicalPassed: boolean }>
   pastExams: Array<{ id: string; start: string }>
 }
@@ -586,6 +630,10 @@ export function assembleTruckPracticalRoster(source: RosterSource): TruckProgres
       examBadge: progress.examBadge,
       missingExamParts: progress.missingExamParts,
       retakeBooked: progress.retakeBooked,
+      retakeExamAt: progress.retakeExamAt,
+      retakeBookedLabel: progress.retakeBookedLabel,
+      nextBookingAt: progress.nextBookingAt,
+      nextBookingKind: progress.nextBookingKind,
       examAttempts: phoneAttempts
         .map(attempt => ({
           eventId: attempt.eventId,

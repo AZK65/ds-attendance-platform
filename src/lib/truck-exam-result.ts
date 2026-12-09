@@ -37,6 +37,26 @@ export function examBadgeLabel(missing: Array<'inspection' | 'practical'>, passe
   return null
 }
 
+export function retakePartPhrase(missing: Array<'inspection' | 'practical'>): string {
+  if (missing.length === 2) return 'Inspection and Practical'
+  if (missing[0] === 'inspection') return 'Inspection'
+  return 'Practical'
+}
+
+/** Weekday and date in Toronto, such as "Mon Dec 14". */
+export function formatExamDay(iso: string): string {
+  return new Date(iso).toLocaleDateString('en-US', {
+    timeZone: 'America/Toronto',
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+  }).replace(',', '')
+}
+
+export function retakeBookedBadge(missing: Array<'inspection' | 'practical'>, examStart: string): string {
+  return `Retake booked: ${retakePartPhrase(missing)} · ${formatExamDay(examStart)}`
+}
+
 export function summarizeExamAttempts(attempts: ExamAttemptInput[]): ExamOutcome {
   const latest = attempts
     .slice()

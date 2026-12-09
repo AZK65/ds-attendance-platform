@@ -174,12 +174,6 @@ test('one passed exam part means a retake for the other part', () => {
     now: NOW,
     bookings: [booking('old', '2026-11-01T15:00:00.000Z', 2)],
     signatures: [signed('old')],
-    roadExams: [{
-      id: 'exam-next',
-      title: 'Truck Exam (Auto) - Riley Okonkwo',
-      start: '2026-12-20T15:00:00.000Z',
-      end: '2026-12-20T16:00:00.000Z',
-    }],
     examResults: [{
       eventId: 'exam-old',
       examDate: '2026-11-15',
@@ -190,7 +184,88 @@ test('one passed exam part means a retake for the other part', () => {
   })
   assert.equal(progress.status, 'retake_needed')
   assert.equal(progress.examBadge, 'Retake: Practical')
+  assert.equal(progress.retakeBooked, false)
+  assert.equal(progress.stuck, false)
+  assert.equal(progress.nextBookingKind, null)
+})
+
+test('a future exam after a failed attempt is a booked retake even with no part set', () => {
+  const progress = buildTruckPracticalProgress({
+    now: NOW,
+    bookings: [booking('old', '2026-10-01T15:00:00.000Z', 2)],
+    signatures: [signed('old', '2026-10-01T15:00:00.000Z')],
+    roadExams: [{
+      id: 'exam-old',
+      title: 'Truck Exam (Auto) - Riley Okonkwo',
+      start: '2026-11-20T15:00:00.000Z',
+      end: '2026-11-20T16:00:00.000Z',
+      notes: 'TruckClass: yes\nExam: Laval',
+    }, {
+      id: 'exam-next',
+      title: 'Truck Exam (Auto) - Riley Okonkwo',
+      start: '2026-12-14T13:00:00.000Z',
+      end: '2026-12-14T14:00:00.000Z',
+      notes: 'Exam: Laval',
+    }],
+    examResults: [{
+      eventId: 'exam-old',
+      examDate: '2026-11-20',
+      inspectionPassed: true,
+      practicalPassed: false,
+      recordedAt: '2026-11-20T18:00:00.000Z',
+    }],
+  })
+  assert.equal(progress.status, 'retake_booked')
   assert.equal(progress.retakeBooked, true)
+  assert.equal(progress.stuck, false)
+  assert.equal(progress.retakeBookedLabel, 'Retake booked: Practical · Mon Dec 14')
+  assert.equal(progress.nextBookingKind, 'retake_exam')
+  assert.equal(progress.nextBookingAt, '2026-12-14T13:00:00.000Z')
+  assert.equal(progress.booked, 0)
+})
+
+test('an exam on or before the failed attempt is not the retake', () => {
+  const before = buildTruckPracticalProgress({
+    now: NOW,
+    bookings: [],
+    signatures: [],
+    roadExams: [{
+      id: 'sooner',
+      title: 'Truck Exam - Riley',
+      start: '2026-12-10T15:00:00.000Z',
+      end: '2026-12-10T16:00:00.000Z',
+    }],
+    examResults: [{
+      eventId: 'later-attempt',
+      examDate: '2026-12-20',
+      inspectionPassed: false,
+      practicalPassed: false,
+      recordedAt: '2026-12-01T18:00:00.000Z',
+    }],
+  })
+  assert.equal(before.status, 'retake_needed')
+  assert.equal(before.retakeBooked, false)
+
+  const sameSitting = buildTruckPracticalProgress({
+    now: NOW,
+    bookings: [],
+    signatures: [],
+    roadExams: [{
+      id: 'exam-old',
+      title: 'Truck Exam - Riley',
+      start: '2026-12-20T15:00:00.000Z',
+      end: '2026-12-20T16:00:00.000Z',
+    }],
+    examResults: [{
+      eventId: 'exam-old',
+      examDate: '2026-11-20',
+      inspectionPassed: false,
+      practicalPassed: true,
+      recordedAt: '2026-11-20T18:00:00.000Z',
+    }],
+  })
+  assert.equal(sameSitting.status, 'retake_needed')
+  assert.equal(sameSitting.retakeBookedLabel, null)
 })
 
 test('a past road exam does not mark an unfinished student done', () => {
