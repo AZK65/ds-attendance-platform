@@ -79,7 +79,7 @@ const students: DemoStudent[] = [
     subcalendarId: MALIK,
     past: [{ daysAgo: 3, hours: 4 }],
     future: [{ daysAhead: 20, hours: 2 }],
-    roadTestDays: null,
+    roadTestDays: 14,
   },
   {
     key: 'drew',
@@ -154,6 +154,8 @@ async function main() {
   await prisma.classSignature.deleteMany({ where: { eventId: { in: eventIds } } })
   await prisma.teamupEventSnapshot.deleteMany({ where: { eventId: { in: eventIds } } })
   await prisma.studentTheoryCredit.deleteMany({ where: { externalStudentId: { in: students.map(student => student.externalId) } } })
+  await prisma.studentPracticalPace.deleteMany({ where: { externalStudentId: { in: students.map(student => student.externalId) } } })
+  await prisma.schoolClosure.deleteMany({ where: { label: 'Holiday week' } })
   await prisma.groupMember.deleteMany({ where: { groupId: { in: [MARCH, JUNE, 'demo-car-phase'] } } })
   await prisma.groupInvite.deleteMany({ where: { groupId: { in: [MARCH, JUNE] } } })
   await prisma.contact.deleteMany({ where: { id: { in: demoPhones.map(phone => `1${phone}@c.us`) } } })
@@ -306,6 +308,15 @@ async function main() {
       expiresAt,
       confirmedAt: new Date(iso(-20)),
     },
+  })
+
+  await prisma.studentPracticalPace.create({
+    data: { externalStudentId: 91007, hoursPerWeek: 8, updatedBy: 'demo' },
+  })
+  const holidayStart = iso(30).slice(0, 10)
+  const holidayEnd = iso(36).slice(0, 10)
+  await prisma.schoolClosure.create({
+    data: { startDate: holidayStart, endDate: holidayEnd, label: 'Holiday week' },
   })
 
   console.log(`Seeded ${students.length} fictional Class 1 students into ${url}`)

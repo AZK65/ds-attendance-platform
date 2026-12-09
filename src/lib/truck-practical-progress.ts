@@ -82,6 +82,10 @@ export interface TruckPracticalProgress {
   roadTestAt: string | null
   roadTestUpcoming: boolean
   instructorIds: number[]
+  /** Starts of signed practical classes, oldest first. */
+  signedClassStarts: string[]
+  /** Starts of future practical classes that are not signed, soonest first. */
+  scheduledClassStarts: string[]
 }
 
 export function isTruckRoadExam(title: string | null | undefined, notes?: string | null): boolean {
@@ -152,6 +156,8 @@ export function buildTruckPracticalProgress(input: {
   let lastCompletedMs = Number.NEGATIVE_INFINITY
   let lastCompletedSubcalendarId: number | null = null
   const instructorIds = new Set<number>()
+  const signedClassStarts: string[] = []
+  const scheduledClassStarts: string[] = []
 
   for (const booking of bookings) {
     if (!isCountablePracticalBooking(booking)) continue
@@ -165,6 +171,7 @@ export function buildTruckPracticalProgress(input: {
     const startMs = timeOf(unit.start)
     if (timing === 'signed') {
       done += 1
+      if (Number.isFinite(startMs)) signedClassStarts.push(unit.start)
       if (startMs <= nowMs && startMs > lastCompletedMs) {
         lastCompletedMs = startMs
         lastCompletedAt = unit.start
@@ -172,6 +179,7 @@ export function buildTruckPracticalProgress(input: {
       }
     } else if (timing === 'scheduled') {
       booked += 1
+      if (Number.isFinite(startMs)) scheduledClassStarts.push(unit.start)
       if (startMs < nextLessonMs) {
         nextLessonMs = startMs
         nextLessonAt = unit.start
@@ -222,6 +230,8 @@ export function buildTruckPracticalProgress(input: {
     roadTestAt: shownExam?.start || null,
     roadTestUpcoming: !!upcomingExam,
     instructorIds: [...instructorIds].sort((a, b) => a - b),
+    signedClassStarts: signedClassStarts.sort((a, b) => timeOf(a) - timeOf(b)),
+    scheduledClassStarts: scheduledClassStarts.sort((a, b) => timeOf(a) - timeOf(b)),
   }
 }
 
@@ -290,6 +300,10 @@ export interface TruckProgressStudent {
   nextLessonAt: string | null
   roadTestAt: string | null
   roadTestUpcoming: boolean
+  externalStudentId: number | null
+  plannedHoursPerWeek: number | null
+  signedClassStarts: string[]
+  scheduledClassStarts: string[]
 }
 
 export interface TruckProgressPayload {
@@ -300,6 +314,7 @@ export interface TruckProgressPayload {
   liveCalendar: 'ok' | 'unconfigured' | 'unavailable'
   groups: { id: string; name: string }[]
   instructors: { id: number; name: string }[]
+  closures: { id: string; startDate: string; endDate: string; label: string }[]
   students: TruckProgressStudent[]
 }
 
@@ -315,6 +330,8 @@ export interface RosterSource {
   signatures: RosterSignature[]
   transferIds: ReadonlySet<number>
   instructorNames: ReadonlyMap<number, string>
+  plannedPaces?: ReadonlyMap<number, number>
+  closures?: { id: string; startDate: string; endDate: string; label: string }[]
 }
 
 interface Person {
@@ -533,6 +550,12 @@ export function assembleTruckPracticalRoster(source: RosterSource): TruckProgres
       nextLessonAt: progress.nextLessonAt,
       roadTestAt: progress.roadTestAt,
       roadTestUpcoming: progress.roadTestUpcoming,
+      externalStudentId: person.externalStudentId,
+      plannedHoursPerWeek: person.externalStudentId == null
+        ? null
+        : (source.plannedPaces?.get(person.externalStudentId) ?? null),
+      signedClassStarts: progress.signedClassStarts,
+      scheduledClassStarts: progress.scheduledClassStarts,
     }
   }).sort((a, b) => a.name.localeCompare(b.name))
 
@@ -554,6 +577,7 @@ export function assembleTruckPracticalRoster(source: RosterSource): TruckProgres
     liveCalendar: source.liveCalendar,
     groups: [...groups.entries()].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name)),
     instructors: [...instructors.entries()].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name)),
+    closures: [...(source.closures || [])].sort((a, b) => a.startDate.localeCompare(b.startDate) || a.endDate.localeCompare(b.endDate)),
     students,
   }
 }

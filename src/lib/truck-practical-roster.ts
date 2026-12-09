@@ -118,7 +118,7 @@ async function signaturesFor(phones: string[]): Promise<RosterSignature[]> {
 }
 
 export async function loadTruckPracticalRoster(now = new Date()): Promise<TruckProgressPayload> {
-  const [truckPhones, registrations, members, invites, groups, dismissed, credits, instructors, teachers, snapshots, live] = await Promise.all([
+  const [truckPhones, registrations, members, invites, groups, dismissed, credits, paces, closures, instructors, teachers, snapshots, live] = await Promise.all([
     getTruckPhones(),
     prisma.studentRegistration.findMany({
       where: { vehicleType: 'truck', status: 'confirmed' },
@@ -148,6 +148,8 @@ export async function loadTruckPracticalRoster(now = new Date()): Promise<TruckP
     prisma.group.findMany({ select: { id: true, name: true, vehicleType: true, moduleNumber: true } }),
     prisma.dismissedStudent.findMany({ select: { studentKey: true } }),
     prisma.studentTheoryCredit.findMany({ select: { externalStudentId: true } }),
+    prisma.studentPracticalPace.findMany({ select: { externalStudentId: true, hoursPerWeek: true } }),
+    prisma.schoolClosure.findMany({ select: { id: true, startDate: true, endDate: true, label: true }, orderBy: { startDate: 'asc' } }),
     prisma.instructor.findMany({ select: { displayName: true, legalName: true, teamupSubcalendarId: true } }),
     prisma.teacherPhone.findMany({ select: { subcalendarId: true, name: true } }),
     prisma.teamupEventSnapshot.findMany({
@@ -246,5 +248,7 @@ export async function loadTruckPracticalRoster(now = new Date()): Promise<TruckP
     signatures: await signaturesFor([...phones]),
     transferIds: new Set(credits.map(credit => credit.externalStudentId)),
     instructorNames,
+    plannedPaces: new Map(paces.map(pace => [pace.externalStudentId, pace.hoursPerWeek])),
+    closures,
   })
 }
