@@ -2,10 +2,9 @@
 
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { AlertTriangle, CalendarRange, Loader2 } from 'lucide-react'
+import { AlertTriangle, ChevronDown, Loader2 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
 import {
@@ -23,6 +22,18 @@ function paceText(hours: number): string {
   return Number.isInteger(hours) ? String(hours) : String(hours)
 }
 
+function shortFinishDate(ymd: string, now: Date): string {
+  const [year, month, day] = ymd.split('-').map(Number)
+  if (!year || !month || !day) return ymd
+  const todayYear = Number(new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Toronto', year: 'numeric' }).format(now))
+  return new Date(Date.UTC(year, month - 1, day, 12)).toLocaleDateString('en-CA', {
+    timeZone: 'UTC',
+    month: 'short',
+    day: 'numeric',
+    year: year === todayYear ? undefined : 'numeric',
+  })
+}
+
 function FinishLines({ projection, pace }: { projection: FinishProjection; pace: number | null }) {
   if (projection.finished) {
     return <p className="text-sm text-muted-foreground">Practical hours are complete{projection.finishDate ? ` · last class ${formatProjectionDate(projection.finishDate)}` : ''}.</p>
@@ -36,9 +47,10 @@ function FinishLines({ projection, pace }: { projection: FinishProjection; pace:
   return <p className="text-sm text-muted-foreground">Not enough data to project a date.</p>
 }
 
-export function ProjectedFinishCard({ studentId }: { studentId: string }) {
+export function ProjectedFinishSection({ studentId }: { studentId: string }) {
   const queryClient = useQueryClient()
   const now = useMemo(() => new Date(), [])
+  const [open, setOpen] = useState(false)
   const [override, setOverride] = useState<number | null>(null)
   const [draft, setDraft] = useState<string | null>(null)
   const [message, setMessage] = useState<string | null>(null)
@@ -111,98 +123,111 @@ export function ProjectedFinishCard({ studentId }: { studentId: string }) {
     setMessage(null)
   }
 
+  const collapsed = roster.isLoading
+    ? 'Projected finish'
+    : !student
+      ? 'Projected finish'
+      : atCurrent.finished && atCurrent.finishDate
+        ? `Projected finish: ${shortFinishDate(atCurrent.finishDate, now)} (complete)`
+        : currentPace != null && atCurrent.finishDate
+          ? `Projected finish: ${shortFinishDate(atCurrent.finishDate, now)} (current pace)`
+          : 'Projected finish: not enough data'
+
   return (
-    <Card data-testid="projected-finish-card">
-      <CardHeader className="space-y-1">
-        <p className="text-xs font-medium uppercase tracking-wider text-red-600">Class 1 practical</p>
-        <CardTitle className="flex items-center gap-2 text-xl">
-          <CalendarRange className="h-5 w-5" /> Projected finish
-        </CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-4">
-        {roster.isLoading ? (
-          <div className="flex items-center gap-2 text-sm text-muted-foreground">
-            <Loader2 className="h-4 w-4 animate-spin" /> Loading practical hours
-          </div>
-        ) : roster.isError || !student ? (
-          <p className="text-sm text-muted-foreground">Practical progress for this student could not be loaded.</p>
-        ) : (
-          <>
-            <div>
-              <p className="text-2xl font-semibold tabular-nums" data-testid="projected-finish-date">
-                {selected.finishDate ? formatProjectionDate(selected.finishDate) : 'Not enough data'}
-              </p>
-              <FinishLines projection={selected} pace={pace} />
-              <p className="mt-1 text-xs text-muted-foreground tabular-nums">
-                {selected.signedHours} h signed · {selected.bookedHoursCounted} h booked · {selected.remainingHours} h left of 50
-              </p>
-              {selected.afterRoadTest && (
-                <Badge variant="outline" data-testid="after-road-test" className="mt-2 border-amber-300 bg-amber-50 text-amber-950">
-                  <AlertTriangle className="h-3 w-3" /> After the booked road test
-                </Badge>
-              )}
+    <section className="border-t pt-4" data-testid="projected-finish-section">
+      <button
+        type="button"
+        className="flex w-full items-center justify-between gap-3 text-left"
+        aria-expanded={open}
+        data-testid="projected-finish-toggle"
+        onClick={() => setOpen(value => !value)}
+      >
+        <span className="text-sm font-medium">{collapsed}</span>
+        <ChevronDown className={cn('h-4 w-4 shrink-0 text-muted-foreground transition-transform', open && 'rotate-180')} />
+      </button>
+      {open && (
+        <div className="mt-4 space-y-4">
+          {roster.isLoading ? (
+            <div className="flex items-center gap-2 text-sm text-muted-foreground">
+              <Loader2 className="h-4 w-4 animate-spin" /> Loading practical hours
             </div>
-
-            <div className="flex flex-wrap gap-2" role="group" aria-label="Hours per week">
-              {PACE_PRESETS.map(hours => (
-                <Button
-                  key={hours}
-                  type="button"
-                  size="sm"
-                  variant={presetSelected && pace === hours ? 'default' : 'outline'}
-                  aria-pressed={presetSelected && pace === hours}
-                  onClick={() => choose(hours)}
-                >
-                  {hours} h
-                </Button>
-              ))}
-              <Input
-                type="number"
-                inputMode="decimal"
-                min={0.5}
-                max={40}
-                step={0.5}
-                value={draft ?? (presetSelected ? '' : String(pace))}
-                aria-label="Custom hours per week"
-                placeholder="Custom"
-                className="w-28"
-                onChange={event => {
-                  const next = event.target.value
-                  setDraft(next)
-                  const parsed = parsePaceHours(next)
-                  if (parsed != null) setOverride(parsed)
-                  setMessage(null)
-                }}
-              />
-            </div>
-
-            <div className="space-y-1 text-sm">
-              <p data-testid="current-pace">
-                {currentPace == null || !atCurrent.finishDate
-                  ? 'Current pace: not enough data'
-                  : `At current pace (${paceText(currentPace)} h/week): ${formatProjectionDate(atCurrent.finishDate)}`}
-              </p>
-              {savedPace != null && atSaved?.finishDate && (
-                <p data-testid="saved-pace">
-                  Planned pace ({paceText(savedPace)} h/week): {formatProjectionDate(atSaved.finishDate)}
+          ) : roster.isError || !student ? (
+            <p className="text-sm text-muted-foreground">Practical progress for this student could not be loaded.</p>
+          ) : (
+            <>
+              <div>
+                <p className="text-lg font-semibold tabular-nums" data-testid="projected-finish-date">
+                  {selected.finishDate ? formatProjectionDate(selected.finishDate) : 'Not enough data'}
                 </p>
-              )}
-            </div>
+                <FinishLines projection={selected} pace={pace} />
+                {selected.afterRoadTest && (
+                  <Badge variant="outline" data-testid="after-road-test" className="mt-2 border-amber-300 bg-amber-50 text-amber-950">
+                    <AlertTriangle className="h-3 w-3" /> After the booked road test
+                  </Badge>
+                )}
+              </div>
 
-            <div className="flex flex-wrap gap-2">
-              <Button type="button" size="sm" onClick={() => save.mutate(pace)} disabled={save.isPending}>
-                {save.isPending ? 'Saving…' : 'Save planned pace'}
-              </Button>
-              {savedPace != null && (
-                <Button type="button" size="sm" variant="outline" onClick={() => save.mutate(null)} disabled={save.isPending}>
-                  Clear
+              <div className="flex flex-wrap gap-2" role="group" aria-label="Hours per week">
+                {PACE_PRESETS.map(hours => (
+                  <Button
+                    key={hours}
+                    type="button"
+                    size="sm"
+                    variant={presetSelected && pace === hours ? 'default' : 'outline'}
+                    aria-pressed={presetSelected && pace === hours}
+                    onClick={() => choose(hours)}
+                  >
+                    {hours} h
+                  </Button>
+                ))}
+                <Input
+                  type="number"
+                  inputMode="decimal"
+                  min={0.5}
+                  max={40}
+                  step={0.5}
+                  value={draft ?? (presetSelected ? '' : String(pace))}
+                  aria-label="Custom hours per week"
+                  placeholder="Custom"
+                  className="w-28"
+                  onChange={event => {
+                    const next = event.target.value
+                    setDraft(next)
+                    const parsed = parsePaceHours(next)
+                    if (parsed != null) setOverride(parsed)
+                    setMessage(null)
+                  }}
+                />
+              </div>
+
+              <div className="space-y-1 text-sm">
+                <p data-testid="current-pace">
+                  {currentPace == null || !atCurrent.finishDate
+                    ? 'Current pace: not enough data'
+                    : `At current pace (${paceText(currentPace)} h/week): ${formatProjectionDate(atCurrent.finishDate)}`}
+                </p>
+                {savedPace != null && atSaved?.finishDate && (
+                  <p data-testid="saved-pace">
+                    Planned pace ({paceText(savedPace)} h/week): {formatProjectionDate(atSaved.finishDate)}
+                  </p>
+                )}
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                <Button type="button" size="sm" onClick={() => save.mutate(pace)} disabled={save.isPending}>
+                  {save.isPending ? 'Saving…' : 'Save planned pace'}
                 </Button>
-              )}
-            </div>
-            {message && <p className={cn('text-sm', message.includes('saved') || message.includes('cleared') ? 'text-muted-foreground' : 'text-destructive')}>{message}</p>}
-          </>
-        )}
-      </CardContent>
-    </Card>
+                {savedPace != null && (
+                  <Button type="button" size="sm" variant="outline" onClick={() => save.mutate(null)} disabled={save.isPending}>
+                    Clear
+                  </Button>
+                )}
+              </div>
+              {message && <p className={cn('text-sm', message.includes('saved') || message.includes('cleared') ? 'text-muted-foreground' : 'text-destructive')}>{message}</p>}
+            </>
+          )}
+        </div>
+      )}
+    </section>
   )
 }

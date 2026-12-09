@@ -5,6 +5,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Loader2, Truck } from 'lucide-react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { PracticalTrainingSection } from '@/components/PracticalTrainingSection'
+import { ProjectedFinishSection } from '@/components/ProjectedFinishCard'
 import { TheoryProgressReadout } from '@/components/TheoryProgressReadout'
 import { useTheoryCredit } from '@/components/use-theory-credit'
 import { formatNet } from '@/lib/theory-hours'
@@ -187,6 +188,7 @@ export function TruckProfileTraining({
             initialOpenKey={initialOpenKey}
           />
         )}
+        {!preview && <ProjectedFinishSection studentId={studentId} />}
       </CardContent>
     </Card>
   )

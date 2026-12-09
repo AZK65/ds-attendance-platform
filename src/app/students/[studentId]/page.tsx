@@ -35,7 +35,6 @@ import { SaaqAttestationsCard } from '@/components/SaaqAttestationsCard'
 import { TheoryEvaluationsCard } from '@/components/TheoryEvaluationsCard'
 import { TheoryCreditForm } from '@/components/TheoryCreditForm'
 import { TransferBadge } from '@/components/TransferBadge'
-import { ProjectedFinishCard } from '@/components/ProjectedFinishCard'
 import { TruckProfileTraining } from '@/components/TruckProfileTraining'
 import { useTheoryCredit } from '@/components/use-theory-credit'
 import { ChangePhoneDialog } from '@/components/ChangePhoneDialog'
@@ -753,7 +752,6 @@ export default function StudentProfilePage() {
 
       {data.vehicleType === 'truck' && (
         <div className="space-y-6">
-          <ProjectedFinishCard studentId={studentId} />
           <TruckProfileTraining
             studentId={studentId}
             studentName={displayName}
