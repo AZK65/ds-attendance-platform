@@ -30,14 +30,22 @@ export function TruckExamStatus({ studentId }: { studentId: string }) {
   if (!student) return null
   const recorded = new Set(student.examAttempts.map(attempt => attempt.eventId))
   const unrecorded = student.pastExams.filter(exam => !recorded.has(exam.id))
-  const showReminder = student.status === 'retake_needed' && !student.retakeBooked
+  const showReminder = student.status === 'retake_needed'
   if (!student.examBadge && unrecorded.length === 0 && student.examAttempts.length === 0) return null
 
   return (
     <section className="border-t pt-4" data-testid="truck-exam-status">
       <div className="flex flex-wrap items-center gap-2">
         <h3 className="text-sm font-semibold">Road exam</h3>
-        {student.examBadge && (
+        {student.status === 'retake_booked' && student.retakeBookedLabel ? (
+          <Badge
+            data-testid="retake-booked-badge"
+            variant="outline"
+            className="border-sky-200 bg-sky-50 text-sky-900"
+          >
+            {student.retakeBookedLabel}
+          </Badge>
+        ) : student.examBadge && (
           <Badge
             data-testid="exam-result-badge"
             variant="outline"

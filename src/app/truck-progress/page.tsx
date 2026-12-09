@@ -45,6 +45,7 @@ const statusTone: Record<TruckPracticalStatus, string> = {
   in_progress: 'border-blue-200 bg-blue-50 text-blue-800 dark:border-blue-900 dark:bg-blue-950/30 dark:text-blue-200',
   ready_for_road_test: 'border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200',
   retake_needed: 'border-rose-200 bg-rose-50 text-rose-900 dark:border-rose-900 dark:bg-rose-950/30 dark:text-rose-100',
+  retake_booked: 'border-sky-200 bg-sky-50 text-sky-900 dark:border-sky-900 dark:bg-sky-950/30 dark:text-sky-100',
   done: 'border-green-200 bg-green-50 text-green-800 dark:border-green-900 dark:bg-green-950/30 dark:text-green-200',
 }
 
@@ -201,6 +202,7 @@ export default function TruckProgressPage() {
       in_progress: 0,
       ready_for_road_test: 0,
       retake_needed: 0,
+      retake_booked: 0,
       done: 0,
     }
     let stuck = 0
@@ -222,9 +224,8 @@ export default function TruckProgressPage() {
       if (sort === 'name') return byName(a, b)
       if (sort === 'least') return a.done - b.done || byName(a, b)
       if (sort === 'next') {
-        const aTime = a.nextLessonAt ? new Date(a.nextLessonAt).getTime() : Number.POSITIVE_INFINITY
-        const bTime = b.nextLessonAt ? new Date(b.nextLessonAt).getTime() : Number.POSITIVE_INFINITY
-        return aTime - bTime || byName(a, b)
+        const when = (student: TruckProgressStudent) => student.nextBookingAt ? new Date(student.nextBookingAt).getTime() : Number.POSITIVE_INFINITY
+        return when(a) - when(b) || byName(a, b)
       }
       if (sort === 'finish') {
         const closures = data?.closures || []
@@ -300,8 +301,9 @@ export default function TruckProgressPage() {
           <div className="mt-2 max-w-2xl space-y-1 text-sm leading-relaxed">
             <p>Done is a practical class with the student’s signature, the same rule as the truck journey. A 4 hour booking is two classes.</p>
             <p>Booked is a practical class still ahead that is not signed yet. The grey part of the bar is the rest of the {data?.programTotal ?? 25}-class program.</p>
-            <p>Not started means nothing signed and nothing booked. A future booking counts as in progress. Ready for road test is all {data?.programTotal ?? 25} signed, with no exam result yet. Done means both Inspection and Practical were passed. One part short is Retake needed.</p>
-            <p>Stuck means the student has started, is not done, has nothing booked, and has no signed class in the last {data?.stuckDays ?? 14} days.</p>
+            <p>Not started means nothing signed and nothing booked. A future booking counts as in progress. Ready for road test is all {data?.programTotal ?? 25} signed, with no exam result yet. Done means both Inspection and Practical were passed.</p>
+            <p>One part short, with no later exam booked, is Retake needed. A future exam on a day after that attempt is Retake booked, including an exam booked earlier that has no part marked. It counts as covering the outstanding part. That student is not in the Retake needed filter.</p>
+            <p>Stuck means the student has started, has no exam result yet, has nothing booked, and has no signed class in the last {data?.stuckDays ?? 14} days. A retake, booked or not, is not stuck.</p>
             <p>Projected finish counts signed hours as done and keeps booked lessons on their dates. Hours still left start the day after the last booked lesson, or tomorrow, at the chosen hours per week. Closed dates are skipped. Current pace needs a signed class in the last 4 weeks with at least 7 days since the first of those classes.</p>
           </div>
         </details>
@@ -515,10 +517,16 @@ export default function TruckProgressPage() {
                     <p className="mt-1 truncate text-sm text-muted-foreground">
                       {student.groups.length ? student.groups.map(group => group.name).join(', ') : 'No group'}
                     </p>
-                    <span className={cn('mt-2 inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-medium', statusTone[student.status])}>
-                      {TRUCK_PROGRESS_STATUS_LABEL[student.status]}
-                    </span>
-                    {student.examBadge && (
+                    {student.status === 'retake_booked' && student.retakeBookedLabel ? (
+                      <span className={cn('mt-2 inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-medium', statusTone.retake_booked)} data-testid="retake-booked-badge">
+                        {student.retakeBookedLabel}
+                      </span>
+                    ) : (
+                      <span className={cn('mt-2 inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-medium', statusTone[student.status])}>
+                        {TRUCK_PROGRESS_STATUS_LABEL[student.status]}
+                      </span>
+                    )}
+                    {student.examBadge && student.status !== 'retake_booked' && (
                       <span className={cn('mt-2 ms-2 inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-medium', student.status === 'done' ? statusTone.done : statusTone.retake_needed)}>
                         {student.examBadge}
                       </span>
@@ -535,10 +543,14 @@ export default function TruckProgressPage() {
                     <ProgressBar student={student} />
                     <div className="mt-2 flex flex-col gap-0.5 text-sm text-muted-foreground sm:flex-row sm:flex-wrap sm:gap-x-4">
                       <p>
-                        {student.nextLessonAt ? `Next lesson ${formatWhen(student.nextLessonAt, now)}` : 'No lesson booked'}
+                        {student.nextBookingKind === 'retake_exam' && student.nextBookingAt
+                          ? `Retake exam ${formatWhen(student.nextBookingAt, now)}`
+                          : student.nextLessonAt
+                            ? `Next lesson ${formatWhen(student.nextLessonAt, now)}`
+                            : 'No lesson booked'}
                         {student.instructorName ? ` · ${student.instructorName}` : ''}
                       </p>
-                      {student.roadTestAt && (
+                      {student.roadTestAt && student.nextBookingKind !== 'retake_exam' && (
                         <p>
                           {student.roadTestUpcoming ? 'Road test' : 'Road test held'} {formatWhen(student.roadTestAt, now)}
                         </p>

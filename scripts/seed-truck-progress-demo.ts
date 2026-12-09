@@ -40,6 +40,8 @@ interface DemoStudent {
   roadTestDays: number | null
   transferSchool?: string
   pastExam?: { daysAgo: number; inspection: boolean; practical: boolean; recordAttempt?: boolean }
+  /** Future exam with no ExamPart line, the shape of bookings made before exam parts existed. */
+  retakeExamDays?: number
   /** Record both parts passed against an already-past road-test snapshot. */
   passedRoadTest?: boolean
 }
@@ -91,9 +93,14 @@ const students: DemoStudent[] = [
     externalId: 91004,
     groupId: JUNE,
     subcalendarId: MALIK,
-    past: [{ daysAgo: 9, hours: 4 }, { daysAgo: 2, hours: 4 }],
+    past: [
+      ...Array.from({ length: 12 }, (_, index) => ({ daysAgo: 90 - index * 5, hours: 4 })),
+      { daysAgo: 20, hours: 2 },
+    ],
     future: [],
     roadTestDays: null,
+    pastExam: { daysAgo: 10, inspection: true, practical: false },
+    retakeExamDays: 5,
   },
   {
     key: 'jordan',
@@ -153,7 +160,7 @@ const students: DemoStudent[] = [
 async function main() {
   const demoPhones = [...students.map(student => student.phone), '5145550197', '5145550198', '5145550199']
   const eventIds = students.flatMap(student => {
-    const count = student.past.length + student.future.length + (student.roadTestDays == null ? 0 : 1) + (student.pastExam ? 1 : 0)
+    const count = student.past.length + student.future.length + (student.roadTestDays == null ? 0 : 1) + (student.pastExam ? 1 : 0) + (student.retakeExamDays == null ? 0 : 1)
     return Array.from({ length: count }, (_, index) => `demo-${student.key}-${index}`)
   })
 
@@ -319,6 +326,26 @@ async function main() {
           },
         })
       }
+    }
+    if (student.retakeExamDays != null) {
+      const start = iso(student.retakeExamDays, 13)
+      const eventId = `demo-${student.key}-${index}`
+      index += 1
+      await prisma.teamupEventSnapshot.create({
+        data: {
+          eventId,
+          title: `Truck Exam (Auto) - ${student.name}`,
+          startDt: start,
+          endDt: endIso(start, 1),
+          subcalendarId: student.subcalendarId,
+          notes: [
+            'TruckClass: yes',
+            `Student: ${student.name}`,
+            `Phone: 1${student.phone}`,
+            'Exam: Laval',
+          ].join('\n'),
+        },
+      })
     }
   }
 
