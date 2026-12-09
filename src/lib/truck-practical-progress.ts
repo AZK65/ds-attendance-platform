@@ -39,19 +39,21 @@ import {
 } from '@/lib/practical-classes'
 import { namesEqual } from '@/lib/student-match'
 import { truckEventIdentity } from '@/lib/truck-event-identity'
+import { summarizeExamAttempts, type ExamAttemptInput } from '@/lib/truck-exam-result'
 
 export const TRUCK_PRACTICAL_PROGRAM_TOTAL = CLASS1_PRACTICAL_CLASS_COUNT
 export const TRUCK_PRACTICAL_PROGRAM_HOURS = CLASS1_PRACTICAL_HOURS
 export const TRUCK_STUCK_DAYS = 14
 export const TRUCK_STUCK_WINDOW_MS = TRUCK_STUCK_DAYS * 24 * 60 * 60 * 1000
 
-export const TRUCK_PROGRESS_STATUSES = ['not_started', 'in_progress', 'ready_for_road_test', 'done'] as const
+export const TRUCK_PROGRESS_STATUSES = ['not_started', 'in_progress', 'ready_for_road_test', 'retake_needed', 'done'] as const
 export type TruckPracticalStatus = (typeof TRUCK_PROGRESS_STATUSES)[number]
 
 export const TRUCK_PROGRESS_STATUS_LABEL: Record<TruckPracticalStatus, string> = {
   not_started: 'Not started',
   in_progress: 'In progress',
   ready_for_road_test: 'Ready for road test',
+  retake_needed: 'Retake needed',
   done: 'Done',
 }
 
@@ -82,6 +84,9 @@ export interface TruckPracticalProgress {
   roadTestAt: string | null
   roadTestUpcoming: boolean
   instructorIds: number[]
+  examBadge: string | null
+  missingExamParts: Array<'inspection' | 'practical'>
+  retakeBooked: boolean
   /** Starts of signed practical classes, oldest first. */
   signedClassStarts: string[]
   /** Starts of future practical classes that are not signed, soonest first. */
@@ -124,6 +129,7 @@ export function buildTruckPracticalProgress(input: {
   bookings: PracticalBookingInput[]
   signatures: PracticalProgressSignature[]
   roadExams?: TruckRoadExamInput[]
+  examResults?: ExamAttemptInput[]
   now?: Date
 }): TruckPracticalProgress {
   const now = input.now ?? new Date()
@@ -205,10 +211,12 @@ export function buildTruckPracticalProgress(input: {
   if (shownExam?.subcalendarId != null) instructorIds.add(shownExam.subcalendarId)
 
   const programTotal = TRUCK_PRACTICAL_PROGRAM_TOTAL
+  const examOutcome = summarizeExamAttempts(input.examResults || [])
   let status: TruckPracticalStatus
-  if (done >= programTotal && pastExam) status = 'done'
+  if (examOutcome.passed) status = 'done'
+  else if (examOutcome.latest) status = 'retake_needed'
   else if (done >= programTotal) status = 'ready_for_road_test'
-  else if (done > 0) status = 'in_progress'
+  else if (done > 0 || booked > 0) status = 'in_progress'
   else status = 'not_started'
 
   const started = status === 'in_progress' || status === 'ready_for_road_test'
@@ -230,6 +238,9 @@ export function buildTruckPracticalProgress(input: {
     roadTestAt: shownExam?.start || null,
     roadTestUpcoming: !!upcomingExam,
     instructorIds: [...instructorIds].sort((a, b) => a - b),
+    examBadge: examOutcome.badge,
+    missingExamParts: examOutcome.missingParts,
+    retakeBooked: status === 'retake_needed' && !!upcomingExam,
     signedClassStarts: signedClassStarts.sort((a, b) => timeOf(a) - timeOf(b)),
     scheduledClassStarts: scheduledClassStarts.sort((a, b) => timeOf(a) - timeOf(b)),
   }
@@ -304,6 +315,11 @@ export interface TruckProgressStudent {
   plannedHoursPerWeek: number | null
   signedClassStarts: string[]
   scheduledClassStarts: string[]
+  examBadge: string | null
+  missingExamParts: Array<'inspection' | 'practical'>
+  retakeBooked: boolean
+  examAttempts: Array<{ eventId: string; examDate: string; inspectionPassed: boolean; practicalPassed: boolean }>
+  pastExams: Array<{ id: string; start: string }>
 }
 
 export interface TruckProgressPayload {
@@ -332,6 +348,7 @@ export interface RosterSource {
   instructorNames: ReadonlyMap<number, string>
   plannedPaces?: ReadonlyMap<number, number>
   closures?: { id: string; startDate: string; endDate: string; label: string }[]
+  examAttempts?: Array<ExamAttemptInput & { studentPhone: string }>
 }
 
 interface Person {
@@ -519,7 +536,17 @@ export function assembleTruckPracticalRoster(source: RosterSource): TruckProgres
       signedAt: signature.signedAt,
       sessionLabel: signature.sessionLabel,
     }))
-    const progress = buildTruckPracticalProgress({ bookings, signatures, roadExams, now: source.now })
+    const phoneAttempts = (source.examAttempts || []).filter(attempt => phoneKey(attempt.studentPhone) === person.phone)
+    const progress = buildTruckPracticalProgress({
+      bookings,
+      signatures,
+      roadExams,
+      examResults: phoneAttempts,
+      now: source.now,
+    })
+    const pastExams = roadExams
+      .filter(exam => timeOf(exam.start) <= source.now.getTime())
+      .map(exam => ({ id: exam.id, start: exam.start }))
     const allGroups = [...person.groups.values()]
     const truckGroups = allGroups.filter(group => group.vehicleType === 'truck')
     const groups = (truckGroups.length ? truckGroups : allGroups)
@@ -556,6 +583,18 @@ export function assembleTruckPracticalRoster(source: RosterSource): TruckProgres
         : (source.plannedPaces?.get(person.externalStudentId) ?? null),
       signedClassStarts: progress.signedClassStarts,
       scheduledClassStarts: progress.scheduledClassStarts,
+      examBadge: progress.examBadge,
+      missingExamParts: progress.missingExamParts,
+      retakeBooked: progress.retakeBooked,
+      examAttempts: phoneAttempts
+        .map(attempt => ({
+          eventId: attempt.eventId,
+          examDate: attempt.examDate,
+          inspectionPassed: attempt.inspectionPassed,
+          practicalPassed: attempt.practicalPassed,
+        }))
+        .sort((a, b) => b.examDate.localeCompare(a.examDate)),
+      pastExams,
     }
   }).sort((a, b) => a.name.localeCompare(b.name))
 

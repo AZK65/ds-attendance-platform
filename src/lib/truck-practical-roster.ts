@@ -118,7 +118,7 @@ async function signaturesFor(phones: string[]): Promise<RosterSignature[]> {
 }
 
 export async function loadTruckPracticalRoster(now = new Date()): Promise<TruckProgressPayload> {
-  const [truckPhones, registrations, members, invites, groups, dismissed, credits, paces, closures, instructors, teachers, snapshots, live] = await Promise.all([
+  const [truckPhones, registrations, members, invites, groups, dismissed, credits, paces, closures, examAttempts, instructors, teachers, snapshots, live] = await Promise.all([
     getTruckPhones(),
     prisma.studentRegistration.findMany({
       where: { vehicleType: 'truck', status: 'confirmed' },
@@ -150,6 +150,16 @@ export async function loadTruckPracticalRoster(now = new Date()): Promise<TruckP
     prisma.studentTheoryCredit.findMany({ select: { externalStudentId: true } }),
     prisma.studentPracticalPace.findMany({ select: { externalStudentId: true, hoursPerWeek: true } }),
     prisma.schoolClosure.findMany({ select: { id: true, startDate: true, endDate: true, label: true }, orderBy: { startDate: 'asc' } }),
+    prisma.truckExamAttempt.findMany({
+      select: {
+        eventId: true,
+        studentPhone: true,
+        examDate: true,
+        inspectionPassed: true,
+        practicalPassed: true,
+        recordedAt: true,
+      },
+    }),
     prisma.instructor.findMany({ select: { displayName: true, legalName: true, teamupSubcalendarId: true } }),
     prisma.teacherPhone.findMany({ select: { subcalendarId: true, name: true } }),
     prisma.teamupEventSnapshot.findMany({
@@ -250,5 +260,13 @@ export async function loadTruckPracticalRoster(now = new Date()): Promise<TruckP
     instructorNames,
     plannedPaces: new Map(paces.map(pace => [pace.externalStudentId, pace.hoursPerWeek])),
     closures,
+    examAttempts: examAttempts.map(attempt => ({
+      eventId: attempt.eventId,
+      studentPhone: attempt.studentPhone,
+      examDate: attempt.examDate,
+      inspectionPassed: attempt.inspectionPassed,
+      practicalPassed: attempt.practicalPassed,
+      recordedAt: attempt.recordedAt.toISOString(),
+    })),
   })
 }

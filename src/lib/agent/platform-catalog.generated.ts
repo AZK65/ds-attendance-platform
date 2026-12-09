@@ -1956,12 +1956,41 @@ export const PLATFORM_CATALOG: CatalogEntry[] = [
     ]
   },
   {
+    "method": "GET",
+    "path": "/api/scheduling/truck-exam-result",
+    "doc": "Recorded Inspection and Practical results. Does not change the calendar event.",
+    "query": [
+      "phone"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/scheduling/truck-exam-result",
+    "body": [
+      "eventId",
+      "studentPhone",
+      "studentName",
+      "examDate",
+      "inspectionPassed",
+      "practicalPassed",
+      "externalStudentId"
+    ]
+  },
+  {
     "method": "POST",
     "path": "/api/scheduling/truck-schedule-pdf",
     "body": [
       "studentName",
       "studentPhone",
       "classes"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/scheduling/truck-student-search",
+    "doc": "Name suggestions for Create Truck Classes. Truck students are listed first. Does not create or change any student or lesson.",
+    "query": [
+      "q"
     ]
   },
   {

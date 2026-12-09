@@ -17,6 +17,7 @@ interface TruckClassInput {
   endTime: string    // "10:00"
   isExam: boolean
   examLocation: string | null // "Laval" | "Joliette" | "Saint-Jérôme"
+  examPart?: 'inspection' | 'practical' | 'both' | null
   classNumber: number | null  // Per-row class number (null for exams)
   classNumberEnd?: number | null
 }
@@ -182,6 +183,8 @@ export async function POST(request: NextRequest) {
       const noteLines = ['TruckClass: yes', `Student: ${studentName}`, `Phone: ${studentPhone}`, `Transmission: ${transmissionLabel}`]
       if (cls.isExam) {
         noteLines.push(`Exam: ${cls.examLocation || 'TBD'}`)
+        const part = cls.examPart === 'inspection' || cls.examPart === 'practical' || cls.examPart === 'both' ? cls.examPart : 'both'
+        noteLines.push(`ExamPart: ${part}`)
       } else {
         noteLines.push(`ClassNumber: ${classNumber ?? '?'}`)
         noteLines.push(`ClassNumberEnd: ${cls.classNumberEnd ?? classNumber ?? '?'}`)
