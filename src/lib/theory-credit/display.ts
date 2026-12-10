@@ -93,6 +93,13 @@ export function showsTheoryElsewhereCard(credit: { previousSchoolName: string } 
   return credit != null
 }
 
+/** A saved mark shows the card. No mark shows the button that opens the same form. */
+export function theoryTransferProfileControl(
+  credit: { previousSchoolName: string } | null | undefined,
+): 'card' | 'mark' {
+  return showsTheoryElsewhereCard(credit) ? 'card' : 'mark'
+}
+
 /** Badge rule for a students-list row, including a synthesized "No group yet" row. */
 export function transferMarkForListRow(
   row: TransferListRow,

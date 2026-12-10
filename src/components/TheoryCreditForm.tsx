@@ -20,11 +20,13 @@ export function TheoryCreditForm({
   licences = [],
   preview = false,
   initial = null,
+  onCancel,
 }: {
   studentId: string
   licences?: SignupLicence[]
   preview?: boolean
   initial?: TheoryCreditSummary | null
+  onCancel?: () => void
 }) {
   const queryClient = useQueryClient()
   const query = useTheoryCredit(studentId, !preview)
@@ -171,6 +173,11 @@ export function TheoryCreditForm({
           <Button type="button" className="h-12 px-6 text-base" disabled={busy} onClick={() => void save()}>
             {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Save'}
           </Button>
+          {onCancel && !live && (
+            <Button type="button" variant="outline" className="h-12 px-6 text-base" disabled={busy} onClick={onCancel}>
+              Cancel
+            </Button>
+          )}
           {live && (
             <Button type="button" variant="outline" className="h-12 px-6 text-base" disabled={busy} onClick={() => void remove()}>
               Remove this mark
