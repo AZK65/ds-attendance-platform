@@ -1,13 +1,18 @@
 // The backend seam. Every LLM call in the agent goes through chat() below, so
 // swapping provider or model touches this file only.
 //
-// Default model is x-ai/grok-4.7 via OpenRouter — the same slug the previous
-// assistant used (src/lib/assistant/phrase.ts), kept so this is a redesign of
-// what was there, not a provider change. Override with ASSISTANT_MODEL.
+// Default model is anthropic/claude-haiku-5.5 via OpenRouter. The agent's work
+// is choosing the right tool and writing a couple of lines, on a prompt that
+// re-sends ~7K tokens of instructions and tool definitions every step — a
+// small, fast model's job. It replaced x-ai/grok-4.7, which costs about twenty
+// times more per input token. Both read images and PDFs.
+//
+// To go back, or try another, set ASSISTANT_MODEL (e.g. x-ai/grok-4.7,
+// openai/gpt-5.6-luna). No code change needed.
 
 import type { LlmMessage, OpenRouterToolCall } from './types'
 
-export const DEFAULT_AGENT_MODEL = 'x-ai/grok-4.7'
+export const DEFAULT_AGENT_MODEL = 'anthropic/claude-haiku-5.5'
 
 const ENDPOINT = 'https://openrouter.ai/api/v1/chat/completions'
 
@@ -57,16 +62,20 @@ export function samplingFor(model: string): { temperature?: number } {
 const EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']
 
 /**
- * How hard the model thinks before each step. This is the single biggest
- * lever on speed and cost: x-ai/grok-4.7 reasons on every call, cannot be told
- * not to, and defaults to HIGH — so "which tool lists the groups?" was getting
- * the deliberation of a hard engineering problem, billed as output tokens.
- * The agent's steps are small; "low" is the least every current candidate
- * model accepts. Override with AGENT_REASONING_EFFORT.
+ * How hard the model thinks before each step — the biggest lever on speed and
+ * cost after the choice of model.
+ *
+ * Claude models think only when asked to, and this agent does not hand a
+ * model's thinking back to it between tool calls (which Claude expects when
+ * thinking is on), so for them it stays off: the fastest setting and the one
+ * with nothing to get out of step. Models that always think, such as
+ * x-ai/grok-4.7 (which defaults to HIGH and cannot be switched off), get
+ * "low", the least they accept. Override either with AGENT_REASONING_EFFORT.
  */
-export function reasoningEffort(): string {
+export function reasoningEffort(model: string = agentModel()): string {
   const raw = process.env.AGENT_REASONING_EFFORT?.trim().toLowerCase() || ''
-  return EFFORTS.includes(raw) ? raw : 'low'
+  if (EFFORTS.includes(raw)) return raw
+  return model.startsWith('anthropic/') ? 'none' : 'low'
 }
 
 /**
@@ -177,7 +186,7 @@ export async function chat(
       tools,
       tool_choice: 'auto',
       ...samplingFor(model),
-      reasoning: { effort: reasoningEffort(), exclude: true },
+      reasoning: { effort: reasoningEffort(model), exclude: true },
       // Reasoning is paid for out of this budget too, so it has to leave room
       // for the answer after the thinking.
       max_tokens: 3000,
