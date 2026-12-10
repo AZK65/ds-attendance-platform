@@ -37,6 +37,7 @@ import { TheoryCreditForm } from '@/components/TheoryCreditForm'
 import { TransferBadge } from '@/components/TransferBadge'
 import { TruckProfileTraining } from '@/components/TruckProfileTraining'
 import { useTheoryCredit } from '@/components/use-theory-credit'
+import { showsTheoryElsewhereCard } from '@/lib/theory-credit/display'
 import { ChangePhoneDialog } from '@/components/ChangePhoneDialog'
 import { InstructorSignatureDialog } from '@/components/InstructorSignatureDialog'
 
@@ -760,17 +761,19 @@ export default function StudentProfilePage() {
             events={studentEvents}
             loadingEvents={loadingEvents}
           />
-          <TheoryCreditForm
-            studentId={studentId}
-            licences={[
-              data.registration?.permitImage
-                ? { label: 'Learner licence', src: data.registration.permitImage }
-                : null,
-              data.registration?.idImage && data.registration.idImage !== data.registration.permitImage
-                ? { label: 'Photo ID', src: data.registration.idImage }
-                : null,
-            ].filter((item): item is { label: string; src: string } => item != null)}
-          />
+          {showsTheoryElsewhereCard(creditQuery.data?.credit) && (
+            <TheoryCreditForm
+              studentId={studentId}
+              licences={[
+                data.registration?.permitImage
+                  ? { label: 'Learner licence', src: data.registration.permitImage }
+                  : null,
+                data.registration?.idImage && data.registration.idImage !== data.registration.permitImage
+                  ? { label: 'Photo ID', src: data.registration.idImage }
+                  : null,
+              ].filter((item): item is { label: string; src: string } => item != null)}
+            />
+          )}
           <TheoryEvaluationsCard studentId={studentId} />
           <Rsep1ResultsSheetCard studentId={studentId} />
           <SaaqAttestationsCard studentId={studentId} />
