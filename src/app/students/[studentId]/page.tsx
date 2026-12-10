@@ -37,6 +37,7 @@ import { TheoryCreditForm } from '@/components/TheoryCreditForm'
 import { TransferBadge } from '@/components/TransferBadge'
 import { TruckProfileTraining } from '@/components/TruckProfileTraining'
 import { useTheoryCredit } from '@/components/use-theory-credit'
+import { theoryTransferProfileControl } from '@/lib/theory-credit/display'
 import { ChangePhoneDialog } from '@/components/ChangePhoneDialog'
 import { InstructorSignatureDialog } from '@/components/InstructorSignatureDialog'
 
@@ -296,6 +297,8 @@ export default function StudentProfilePage() {
   const queryClient = useQueryClient()
   const studentId = params.studentId as string
   const creditQuery = useTheoryCredit(studentId)
+  const [markState, setMarkState] = useState({ studentId, open: false })
+  const markingTransfer = markState.studentId === studentId && markState.open
   const [expandedInvoice, setExpandedInvoice] = useState<string | null>(null)
   const [editingBalance, setEditingBalance] = useState(false)
   const [showLms, setShowLms] = useState(false)
@@ -760,17 +763,34 @@ export default function StudentProfilePage() {
             events={studentEvents}
             loadingEvents={loadingEvents}
           />
-          <TheoryCreditForm
-            studentId={studentId}
-            licences={[
-              data.registration?.permitImage
-                ? { label: 'Learner licence', src: data.registration.permitImage }
-                : null,
-              data.registration?.idImage && data.registration.idImage !== data.registration.permitImage
-                ? { label: 'Photo ID', src: data.registration.idImage }
-                : null,
-            ].filter((item): item is { label: string; src: string } => item != null)}
-          />
+          {creditQuery.isSuccess && (
+            theoryTransferProfileControl(creditQuery.data?.credit) === 'card' || markingTransfer ? (
+              <TheoryCreditForm
+                studentId={studentId}
+                onCancel={creditQuery.data?.credit ? undefined : () => setMarkState({ studentId, open: false })}
+                licences={[
+                  data.registration?.permitImage
+                    ? { label: 'Learner licence', src: data.registration.permitImage }
+                    : null,
+                  data.registration?.idImage && data.registration.idImage !== data.registration.permitImage
+                    ? { label: 'Photo ID', src: data.registration.idImage }
+                    : null,
+                ].filter((item): item is { label: string; src: string } => item != null)}
+              />
+            ) : (
+              <div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  data-testid="mark-as-transfer"
+                  onClick={() => setMarkState({ studentId, open: true })}
+                >
+                  Mark as transfer
+                </Button>
+              </div>
+            )
+          )}
           <TheoryEvaluationsCard studentId={studentId} />
           <Rsep1ResultsSheetCard studentId={studentId} />
           <SaaqAttestationsCard studentId={studentId} />

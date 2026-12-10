@@ -13,6 +13,8 @@ import {
   programProgressLines,
   programRecorded,
   recordedTheoryHours,
+  showsTheoryElsewhereCard,
+  theoryTransferProfileControl,
   transferMarkForListRow,
   theoryElsewhereProgress,
 } from './display'
@@ -46,6 +48,21 @@ test('the migration only adds the school name and completion date', () => {
   assert.match(sql, /"previousSchoolName"/)
   assert.match(sql, /"theoryCompletedOn"/)
   assert.equal(/StudentTheoryCreditFile|previousSchoolNumber|currentFileId|DROP|RENAME|ALTER TABLE/i.test(sql), false)
+})
+
+test('the theory-elsewhere card is only the saved transfer mark', () => {
+  const saved = {
+    previousSchoolName: 'Northline Driving School',
+    theoryCompletedOn: null,
+    createdBy: 'Sample staff',
+    createdAt: '2026-12-01T15:00:00.000Z',
+    updatedAt: '2026-12-01T15:00:00.000Z',
+  }
+  assert.equal(showsTheoryElsewhereCard(null), false)
+  assert.equal(showsTheoryElsewhereCard(undefined), false)
+  assert.equal(showsTheoryElsewhereCard(saved), true)
+  assert.equal(theoryTransferProfileControl(null), 'mark')
+  assert.equal(theoryTransferProfileControl(saved), 'card')
 })
 
 test('a credited student shows 75 of 75 theory hours and those hours count toward 125', () => {

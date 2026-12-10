@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { actorFrom, resolveClass1 } from '@/lib/rsep1/access'
+import { resolveClass1 } from '@/lib/rsep1/access'
+import { staffActor } from '@/lib/staff-actor'
 import { staffUnauthorized } from '@/lib/saaq-attestations/http'
 import { theoryCreditJson } from '@/lib/theory-credit/http'
 import { getTheoryCredit, removeTheoryCredit, saveTheoryCredit } from '@/lib/theory-credit/store'
@@ -41,7 +42,7 @@ export async function PUT(
     const ctx = await resolveClass1(studentId)
     const body = await request.json().catch(() => ({}))
     const fields = parseTheoryCreditFields(body)
-    const actor = await actorFrom(request)
+    const actor = await staffActor(request)
     const credit = await saveTheoryCredit({
       externalStudentId: ctx.externalStudentId,
       fields,
