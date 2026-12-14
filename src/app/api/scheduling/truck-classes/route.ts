@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getNasarSubcalendarId } from '@/lib/teamup'
 import { checkWhatsAppNumber, sendPrivateMessage, getWhatsAppState } from '@/lib/whatsapp/client'
-import { normalizePhone, scheduledMemberPhonesJson } from '@/lib/phone-normalize'
+import { scheduledMemberPhonesJson, stripPhoneFormatting } from '@/lib/phone-normalize'
 import { prisma } from '@/lib/db'
 import { planTruckReminder, truckTrainingScheduleReminderLine } from '@/lib/truck-reminders'
 import { loadStudentCalendarHistory } from '@/lib/student-calendar-history'
@@ -56,11 +56,10 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    const phoneNormalization = normalizePhone(studentPhone)
-    const normalizedPhone = phoneNormalization.digits || studentPhone
+    const storedPhone = stripPhoneFormatting(studentPhone) || studentPhone
 
     // Prevent concurrent class creation for the same student (race condition guard)
-    const lockKey = normalizedPhone.replace(/\D/g, '').slice(-10) || normalizedPhone
+    const lockKey = storedPhone || studentPhone
     const existingLock = activeLocks.get(lockKey)
     if (existingLock) {
       return NextResponse.json(
@@ -95,7 +94,7 @@ export async function POST(request: NextRequest) {
     // Re-read complete history without caching; never trust client/manual numbers.
     let normalizedClasses: TruckClassInput[]
     try {
-        const history = await loadStudentCalendarHistory({ phone: normalizedPhone, studentName }, new Date(), {
+        const history = await loadStudentCalendarHistory({ phone: storedPhone, studentName }, new Date(), {
         fresh: true, endDate: classes.map(c => c.date).sort().at(-1),
       })
       normalizedClasses = numberTruckBatch(history, classes).sort((a, b) => `${a.date}T${a.startTime}`.localeCompare(`${b.date}T${b.startTime}`))
@@ -142,7 +141,7 @@ export async function POST(request: NextRequest) {
       })
       if (dup) {
         const sameStudent = dup.title.toLowerCase().includes(studentName.toLowerCase()) ||
-          (dup.notes || '').includes(normalizedPhone) || (dup.notes || '').includes(studentPhone)
+          (dup.notes || '').includes(storedPhone) || (dup.notes || '').includes(studentPhone)
         if (sameStudent) {
           duplicates.push(`${studentName} already has a class on ${formatDateDisplay(cls.date)} at ${formatTimeDisplay(cls.startTime)} (${dup.title})`)
         } else {
@@ -174,9 +173,6 @@ export async function POST(request: NextRequest) {
     let teacherMessageSent = false
     const errors: string[] = []
     const warnings: string[] = []
-    if (phoneNormalization.flagged) {
-      warnings.push(`${studentPhone} is not a 10-digit North American number, so it was left unchanged.`)
-    }
 
     // Create each event on Teamup (class numbers come from each row)
     for (const cls of normalizedClasses) {
@@ -188,7 +184,7 @@ export async function POST(request: NextRequest) {
         : `Truck Class ${truckClassRange(classNumber, cls.classNumberEnd)}${transTag} - ${studentName}`
 
       const transmissionLabel = transmission === 'auto' ? 'Automatic' : 'Manual'
-      const noteLines = ['TruckClass: yes', `Student: ${studentName}`, `Phone: ${normalizedPhone}`, `Transmission: ${transmissionLabel}`]
+      const noteLines = ['TruckClass: yes', `Student: ${studentName}`, `Phone: ${storedPhone}`, `Transmission: ${transmissionLabel}`]
       if (cls.isExam) {
         noteLines.push(`Exam: ${cls.examLocation || 'TBD'}`)
         const part = cls.examPart === 'inspection' || cls.examPart === 'practical' || cls.examPart === 'both' ? cls.examPart : 'both'
@@ -239,7 +235,7 @@ export async function POST(request: NextRequest) {
                   teamupEventId,
                   message: plan.message,
                   scheduledAt: plan.scheduledAt,
-                  memberPhones: scheduledMemberPhonesJson([normalizedPhone]),
+                  memberPhones: scheduledMemberPhonesJson([storedPhone]),
                   classDateISO: plan.classDateISO,
                   classTime: plan.classTime,
                   status: 'pending',
@@ -299,15 +295,15 @@ export async function POST(request: NextRequest) {
           exams: exams.length,
         })
 
-        const registration = await checkWhatsAppNumber(normalizedPhone)
+        const registration = await checkWhatsAppNumber(storedPhone)
         if (!registration.registered) {
-          const warning = `${normalizedPhone} is not registered on WhatsApp. The schedule summary was not sent.`
+          const warning = `${storedPhone} is not registered on WhatsApp. The schedule summary was not sent.`
           warnings.push(warning)
           errors.push(warning)
           await prisma.messageLog.create({
             data: {
               type: 'truck-summary',
-              to: normalizedPhone,
+              to: storedPhone,
               toName: studentName,
               message: message.slice(0, 500),
               status: 'failed',
@@ -315,10 +311,10 @@ export async function POST(request: NextRequest) {
             },
           }).catch(() => {})
         } else {
-          await sendPrivateMessage(normalizedPhone, message)
+          await sendPrivateMessage(storedPhone, message)
           studentMessageSent = true
           await prisma.messageLog.create({
-            data: { type: 'truck-summary', to: normalizedPhone, toName: studentName, message: message.slice(0, 500), status: 'sent' },
+            data: { type: 'truck-summary', to: storedPhone, toName: studentName, message: message.slice(0, 500), status: 'sent' },
           }).catch(() => {})
         }
       } else {
@@ -330,7 +326,7 @@ export async function POST(request: NextRequest) {
 
       // Log the failure
       await prisma.messageLog.create({
-        data: { type: 'truck-summary', to: normalizedPhone, toName: studentName, message: 'Failed to send truck schedule', status: 'failed', error: err instanceof Error ? err.message : 'Unknown' },
+        data: { type: 'truck-summary', to: storedPhone, toName: studentName, message: 'Failed to send truck schedule', status: 'failed', error: err instanceof Error ? err.message : 'Unknown' },
       }).catch(() => {})
     }
 

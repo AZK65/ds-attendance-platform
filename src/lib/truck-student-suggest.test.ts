@@ -10,6 +10,16 @@ test('truck students are suggested before car students', () => {
   ])
   assert.deepEqual(ranked.map(row => row.name), ['Quinn Patel', 'Pat Carrow'])
   assert.equal(ranked[0].phone, '15145550108')
+  assert.equal(ranked[1].phone, '5145550199')
+})
+
+test('a formatted saved number is filled without adding or dropping digits', () => {
+  const ranked = rankStudentSuggestions('quinn', [
+    { name: 'Quinn Patel', phone: '+1 (514) 555-0108', vehicleType: 'truck', externalStudentId: 91008 },
+    { name: 'Quinn Patel', phone: '5145550108', vehicleType: 'truck', externalStudentId: null },
+  ])
+  assert.equal(ranked.length, 1)
+  assert.equal(ranked[0].phone, '15145550108')
 })
 
 test('a partial exam result names the missing part', () => {

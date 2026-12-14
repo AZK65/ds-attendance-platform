@@ -58,7 +58,7 @@ import {
 } from 'lucide-react'
 import { Checkbox } from '@/components/ui/checkbox'
 import { TruckStudentNameField } from '@/components/TruckStudentNameField'
-import { normalizePhone } from '@/lib/phone-normalize'
+import { stripPhoneFormatting } from '@/lib/phone-normalize'
 import { TruckExamResultDialog } from '@/components/TruckExamResultDialog'
 import { motion, AnimatePresence } from 'motion/react'
 import Link from 'next/link'
@@ -370,8 +370,7 @@ function SchedulingPage() {
   const [truckExamSuggestion, setTruckExamSuggestion] = useState<Record<string, 'inspection' | 'practical' | 'both'>>({})
 
   useEffect(() => {
-    const normalized = normalizePhone(truckForm.studentPhone)
-    const phone = normalized.flagged ? '' : normalized.digits
+    const phone = stripPhoneFormatting(truckForm.studentPhone)
     if (!showTruckDialog || !phone || truckExamSuggestion[phone]) return
     let cancelled = false
     fetch(`/api/scheduling/truck-exam-result?phone=${encodeURIComponent(phone)}`)
@@ -1521,7 +1520,7 @@ function SchedulingPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           studentName: truckForm.studentName,
-          studentPhone: normalizePhone(truckForm.studentPhone).digits || truckForm.studentPhone,
+          studentPhone: stripPhoneFormatting(truckForm.studentPhone) || truckForm.studentPhone,
           transmission: truckForm.transmission,
           subcalendarId: Number(truckForm.subcalendarId),
           classes: truckForm.classes.map(c => ({
@@ -3714,8 +3713,7 @@ function SchedulingPage() {
                                   checked={cls.isExam}
                                   onCheckedChange={(checked) => {
                                     if (checked) {
-                                      const normalized = normalizePhone(truckForm.studentPhone)
-                                      const phone = normalized.flagged ? '' : normalized.digits
+                                      const phone = stripPhoneFormatting(truckForm.studentPhone)
                                       const suggested = phone ? (truckExamSuggestion[phone] || 'both') : 'both'
                                       updateTruckClass(idx, { isExam: true, examLocation: cls.examLocation || '', examPart: suggested, classNumber: null })
                                     } else {

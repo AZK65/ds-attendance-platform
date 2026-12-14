@@ -41,50 +41,45 @@ export function normalizeNorthAmericanPhone(input: string | null | undefined): N
   }
 }
 
-export interface PhoneNormalization {
-  /** Digits to store or dial. A 10-digit North American number gains a leading 1. */
-  digits: string
-  /** True when the value is not a 10-digit or 1+10-digit North American number. */
-  flagged: boolean
+/** Saved phone with spaces, dashes, parentheses, and plus signs removed. No country code is added. */
+export function stripPhoneFormatting(input: string | null | undefined): string {
+  return (input ?? '').replace(/[+\s().\-]/g, '')
 }
+
+/** WhatsApp user id: digits only, then @c.us. A 10-digit number is not given a leading 1. */
+export function phoneToJid(phone: string): string {
+  return `${phone.replace(/[^0-9]/g, '')}@c.us`
+}
+
+/** JSON stored on ScheduledMessage.memberPhones. Formatting is removed; digits are otherwise unchanged. */
+export function scheduledMemberPhonesJson(phones: string[]): string {
+  return JSON.stringify(phones.map(phone => stripPhoneFormatting(phone)))
+}
+
+export type TruncatedPhoneMatch =
+  | { kind: 'replace'; from: string; to: string }
+  | { kind: 'same'; from: string; to: string }
+  | { kind: 'ambiguous'; from: string; options: string[] }
+  | { kind: 'unmatched'; from: string }
 
 /**
- * E.164 digits for North America, without a plus.
- * 10 digits become 1 + those digits. 11 digits starting with 1 stay.
- * Anything else is returned unchanged and flagged.
+ * A pending reminder stored only the last 10 digits. The replacement is a saved
+ * student phone whose digits end with those 10. Nothing is invented.
  */
-export function normalizePhone(input: string | null | undefined): PhoneNormalization {
-  const original = (input ?? '').trim()
-  const digits = original.replace(/@[A-Za-z0-9.]+$/, '').replace(/\D/g, '')
-  if (digits.length === 10) return { digits: `1${digits}`, flagged: false }
-  if (digits.length === 11 && digits.startsWith('1')) return { digits, flagged: false }
-  return { digits: digits || original, flagged: true }
-}
-
-/** WhatsApp user id. Every send path should go through this. */
-export function phoneToJid(phone: string): string {
-  return `${normalizePhone(phone).digits}@c.us`
-}
-
-/** JSON stored on ScheduledMessage.memberPhones. */
-export function scheduledMemberPhonesJson(phones: string[]): string {
-  return JSON.stringify(phones.map(phone => normalizePhone(phone).digits))
-}
-
-export interface TenDigitPhoneChange {
-  index: number
-  from: string
-  to: string
-}
-
-/** Pending reminder phones that are 10 digits, and the 11-digit form to store. */
-export function planTenDigitPhoneFix(phones: string[]): TenDigitPhoneChange[] {
-  const changes: TenDigitPhoneChange[] = []
-  phones.forEach((from, index) => {
-    const digits = from.replace(/\D/g, '')
-    if (digits.length === 10) changes.push({ index, from, to: `1${digits}` })
-  })
-  return changes
+export function matchTruncatedPhone(truncated: string, savedPhones: string[]): TruncatedPhoneMatch {
+  const needle = truncated.replace(/\D/g, '')
+  if (needle.length !== 10) return { kind: 'unmatched', from: truncated }
+  const matches = new Map<string, string>()
+  for (const saved of savedPhones) {
+    const digits = stripPhoneFormatting(saved)
+    if (digits.length >= 10 && digits.endsWith(needle)) matches.set(digits, digits)
+  }
+  const options = [...matches.keys()]
+  if (options.length === 0) return { kind: 'unmatched', from: truncated }
+  if (options.length > 1) return { kind: 'ambiguous', from: truncated, options }
+  const to = options[0]
+  if (to === needle) return { kind: 'same', from: truncated, to }
+  return { kind: 'replace', from: truncated, to }
 }
 
 export function phoneJid(digits: string): string {
