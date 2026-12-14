@@ -9,7 +9,7 @@ test('truck students are suggested before car students', () => {
     { name: 'Quinn Patel', phone: '15145550108', vehicleType: 'truck', externalStudentId: 91008 },
   ])
   assert.deepEqual(ranked.map(row => row.name), ['Quinn Patel', 'Pat Carrow'])
-  assert.equal(ranked[0].phone, '5145550108')
+  assert.equal(ranked[0].phone, '15145550108')
 })
 
 test('a partial exam result names the missing part', () => {

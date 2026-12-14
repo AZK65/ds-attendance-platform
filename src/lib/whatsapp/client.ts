@@ -4,6 +4,7 @@ import { lookupWhatsAppNumber } from './number-check'
 import { WhatsAppSessionBackup } from './session-backup'
 import { isValidWhatsAppQr } from './qr-payload'
 import { prisma } from '@/lib/db'
+import { phoneToJid as phoneToWhatsAppJid } from '@/lib/phone-normalize'
 import { handleInboundMessage, pauseForAdminReply, logAdminMessage, logBotSendSuccess, logBotSendFailure } from '@/lib/bot/handle-message'
 import { capturePaperExamMedia, findActivePaperExamGroupForSender, hasActivePaperExamSession } from '@/lib/paper-exam'
 import {
@@ -3136,8 +3137,7 @@ export async function getChatMessages(chatId: string, limit = 50): Promise<ChatM
 }
 
 export function phoneToJid(phone: string): string {
-  const cleaned = phone.replace(/[^0-9]/g, '')
-  return `${cleaned}@c.us`
+  return phoneToWhatsAppJid(phone)
 }
 
 export function jidToPhone(jid: string): string {

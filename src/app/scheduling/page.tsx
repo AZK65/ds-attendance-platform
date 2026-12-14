@@ -58,6 +58,7 @@ import {
 } from 'lucide-react'
 import { Checkbox } from '@/components/ui/checkbox'
 import { TruckStudentNameField } from '@/components/TruckStudentNameField'
+import { normalizePhone } from '@/lib/phone-normalize'
 import { TruckExamResultDialog } from '@/components/TruckExamResultDialog'
 import { motion, AnimatePresence } from 'motion/react'
 import Link from 'next/link'
@@ -362,14 +363,15 @@ function SchedulingPage() {
   })
   const [truckCreating, setTruckCreating] = useState(false)
   const [truckNotifyStatus, setTruckNotifyStatus] = useState<null | 'sending' | 'sent' | 'partial' | 'failed'>(null)
+  const [truckNotifyDetail, setTruckNotifyDetail] = useState<string | null>(null)
   const [truckStep, setTruckStep] = useState<'form' | 'preview'>('form')
   const [truckDuplicateError, setTruckDuplicateError] = useState<string[] | null>(null)
   const [recordExam, setRecordExam] = useState<{ eventId: string; studentName: string; studentPhone: string; examDate: string } | null>(null)
   const [truckExamSuggestion, setTruckExamSuggestion] = useState<Record<string, 'inspection' | 'practical' | 'both'>>({})
 
   useEffect(() => {
-    const digits = truckForm.studentPhone.replace(/\D/g, '')
-    const phone = digits.length >= 10 ? digits.slice(-10) : ''
+    const normalized = normalizePhone(truckForm.studentPhone)
+    const phone = normalized.flagged ? '' : normalized.digits
     if (!showTruckDialog || !phone || truckExamSuggestion[phone]) return
     let cancelled = false
     fetch(`/api/scheduling/truck-exam-result?phone=${encodeURIComponent(phone)}`)
@@ -1207,25 +1209,25 @@ function SchedulingPage() {
   const parseModuleFromTitle = (fullTitle: string) => {
     const parts = fullTitle.split(' - ')
     const first = parts[0]?.trim() || ''
-    let module = ''
+    let moduleLabel = ''
     let restParts = parts
 
     const mMatch = first.match(/^M(\d+)$/)
     const sMatch = first.match(/^Session (\d+)$/)
     const moduleMatch = first.match(/^Module (\d+)$/)
     if (mMatch) {
-      module = mMatch[1]
+      moduleLabel = mMatch[1]
       restParts = parts.slice(1)
     } else if (sMatch) {
-      module = `S${sMatch[1]}`
+      moduleLabel = `S${sMatch[1]}`
       restParts = parts.slice(1)
     } else if (moduleMatch) {
-      module = moduleMatch[1]
+      moduleLabel = moduleMatch[1]
       restParts = parts.slice(1)
     }
 
     return {
-      module,
+      module: moduleLabel,
       title: restParts[0] || '',
       studentName: restParts[1] || '',
       group: restParts.slice(2).join(' - ') || '',
@@ -1510,14 +1512,16 @@ function SchedulingPage() {
 
     setTruckCreating(true)
     setTruckNotifyStatus('sending')
+    setTruckNotifyDetail(null)
     setTruckDuplicateError(null)
+    let hideNoticeAfter = 4000
     try {
       const res = await fetch('/api/scheduling/truck-classes', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           studentName: truckForm.studentName,
-          studentPhone: truckForm.studentPhone,
+          studentPhone: normalizePhone(truckForm.studentPhone).digits || truckForm.studentPhone,
           transmission: truckForm.transmission,
           subcalendarId: Number(truckForm.subcalendarId),
           classes: truckForm.classes.map(c => ({
@@ -1538,6 +1542,12 @@ function SchedulingPage() {
         setShowTruckDialog(false)
         setTruckStep('form')
         setTruckForm({ studentName: '', studentPhone: '', transmission: 'manual', subcalendarId: '', classes: [emptyTruckRow(1)] })
+        const detail = (Array.isArray(result.warnings) && result.warnings.length > 0
+          ? result.warnings
+          : Array.isArray(result.errors) ? result.errors : []
+        ).join(' ')
+        setTruckNotifyDetail(detail || null)
+        if (detail) hideNoticeAfter = 8000
         setTruckNotifyStatus(result.studentMessageSent && result.teacherMessageSent ? 'sent' : 'partial')
         console.log(`Truck classes created: ${result.eventsCreated}, reminders: ${result.remindersScheduled}`)
       } else if (res.status === 409) {
@@ -1553,7 +1563,10 @@ function SchedulingPage() {
       setTruckNotifyStatus('failed')
     } finally {
       setTruckCreating(false)
-      setTimeout(() => setTruckNotifyStatus(null), 4000)
+      setTimeout(() => {
+        setTruckNotifyStatus(null)
+        setTruckNotifyDetail(null)
+      }, hideNoticeAfter)
     }
   }
 
@@ -3701,8 +3714,8 @@ function SchedulingPage() {
                                   checked={cls.isExam}
                                   onCheckedChange={(checked) => {
                                     if (checked) {
-                                      const digits = truckForm.studentPhone.replace(/\D/g, '')
-                                      const phone = digits.length >= 10 ? digits.slice(-10) : ''
+                                      const normalized = normalizePhone(truckForm.studentPhone)
+                                      const phone = normalized.flagged ? '' : normalized.digits
                                       const suggested = phone ? (truckExamSuggestion[phone] || 'both') : 'both'
                                       updateTruckClass(idx, { isExam: true, examLocation: cls.examLocation || '', examPart: suggested, classNumber: null })
                                     } else {
@@ -4280,7 +4293,7 @@ function SchedulingPage() {
               <Truck className="h-4 w-4" />
               {truckNotifyStatus === 'sending' && 'Creating truck classes & sending schedule...'}
               {truckNotifyStatus === 'sent' && 'Truck classes created & schedule sent!'}
-              {truckNotifyStatus === 'partial' && 'Classes created, but one or more WhatsApp messages were not sent'}
+              {truckNotifyStatus === 'partial' && (truckNotifyDetail || 'Classes created, but one or more WhatsApp messages were not sent')}
               {truckNotifyStatus === 'failed' && 'Failed to create truck classes'}
             </motion.div>
           )}

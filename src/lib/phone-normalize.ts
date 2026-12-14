@@ -41,6 +41,52 @@ export function normalizeNorthAmericanPhone(input: string | null | undefined): N
   }
 }
 
+export interface PhoneNormalization {
+  /** Digits to store or dial. A 10-digit North American number gains a leading 1. */
+  digits: string
+  /** True when the value is not a 10-digit or 1+10-digit North American number. */
+  flagged: boolean
+}
+
+/**
+ * E.164 digits for North America, without a plus.
+ * 10 digits become 1 + those digits. 11 digits starting with 1 stay.
+ * Anything else is returned unchanged and flagged.
+ */
+export function normalizePhone(input: string | null | undefined): PhoneNormalization {
+  const original = (input ?? '').trim()
+  const digits = original.replace(/@[A-Za-z0-9.]+$/, '').replace(/\D/g, '')
+  if (digits.length === 10) return { digits: `1${digits}`, flagged: false }
+  if (digits.length === 11 && digits.startsWith('1')) return { digits, flagged: false }
+  return { digits: digits || original, flagged: true }
+}
+
+/** WhatsApp user id. Every send path should go through this. */
+export function phoneToJid(phone: string): string {
+  return `${normalizePhone(phone).digits}@c.us`
+}
+
+/** JSON stored on ScheduledMessage.memberPhones. */
+export function scheduledMemberPhonesJson(phones: string[]): string {
+  return JSON.stringify(phones.map(phone => normalizePhone(phone).digits))
+}
+
+export interface TenDigitPhoneChange {
+  index: number
+  from: string
+  to: string
+}
+
+/** Pending reminder phones that are 10 digits, and the 11-digit form to store. */
+export function planTenDigitPhoneFix(phones: string[]): TenDigitPhoneChange[] {
+  const changes: TenDigitPhoneChange[] = []
+  phones.forEach((from, index) => {
+    const digits = from.replace(/\D/g, '')
+    if (digits.length === 10) changes.push({ index, from, to: `1${digits}` })
+  })
+  return changes
+}
+
 export function phoneJid(digits: string): string {
   return `${digits}@c.us`
 }

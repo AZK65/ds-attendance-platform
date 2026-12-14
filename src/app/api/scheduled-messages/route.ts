@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/db'
+import { scheduledMemberPhonesJson } from '@/lib/phone-normalize'
 
 // Create a scheduled message
 export async function POST(request: NextRequest) {
@@ -27,7 +28,7 @@ export async function POST(request: NextRequest) {
         groupId,
         message,
         scheduledAt: scheduledDate,
-        memberPhones: JSON.stringify(memberPhones),
+        memberPhones: scheduledMemberPhonesJson(memberPhones),
         moduleNumber: moduleNumber || null,
         classDateISO: classDateISO || null,
         classTime: classTime || null,

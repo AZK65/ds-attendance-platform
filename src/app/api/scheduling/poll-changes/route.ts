@@ -17,6 +17,7 @@ import {
 import { recordTheorySessionTimeChange } from '@/lib/theory-session-sync'
 import { planTruckReminder, truckReminderMatchesSession, truckSessionFromEvent } from '@/lib/truck-reminders'
 import { teamupSnapshotSubcalendar } from '@/lib/teamup-snapshot'
+import { scheduledMemberPhonesJson } from '@/lib/phone-normalize'
 
 const BASE_URL = 'https://api.teamup.com'
 
@@ -378,7 +379,7 @@ export async function POST() {
                         teamupEventId: eventId,
                         message: plan.message,
                         scheduledAt: plan.scheduledAt,
-                        memberPhones: JSON.stringify([phone]),
+                        memberPhones: scheduledMemberPhonesJson([phone]),
                         moduleNumber: session.classNumber ? Number(session.classNumber) : null,
                         classDateISO: plan.classDateISO,
                         classTime: plan.classTime,

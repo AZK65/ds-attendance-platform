@@ -1,3 +1,5 @@
+import { normalizePhone } from '@/lib/phone-normalize'
+
 export interface StudentSuggestion {
   name: string
   phone: string
@@ -23,11 +25,11 @@ export function rankStudentSuggestions(query: string, rows: StudentSuggestion[],
   const nameless: StudentSuggestion[] = []
   for (const row of rows) {
     const name = row.name.trim()
-    const phone = phoneKey(row.phone)
-    if (!name || phone.length < 10) continue
+    const phone = normalizePhone(row.phone).digits
+    if (!name || phone.replace(/\D/g, '').length < 10) continue
     const haystack = `${name} ${phone}`.toLowerCase()
     if (!haystack.includes(q) && !(qDigits.length >= 3 && phone.includes(qDigits))) continue
-    const key = phone
+    const key = phoneKey(phone)
     const existing = byPhone.get(key)
     const candidate = { ...row, name, phone, vehicleType: row.vehicleType === 'truck' ? 'truck' as const : 'car' as const }
     if (!existing) {
