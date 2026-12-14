@@ -41,6 +41,47 @@ export function normalizeNorthAmericanPhone(input: string | null | undefined): N
   }
 }
 
+/** Saved phone with spaces, dashes, parentheses, and plus signs removed. No country code is added. */
+export function stripPhoneFormatting(input: string | null | undefined): string {
+  return (input ?? '').replace(/[+\s().\-]/g, '')
+}
+
+/** WhatsApp user id: digits only, then @c.us. A 10-digit number is not given a leading 1. */
+export function phoneToJid(phone: string): string {
+  return `${phone.replace(/[^0-9]/g, '')}@c.us`
+}
+
+/** JSON stored on ScheduledMessage.memberPhones. Formatting is removed; digits are otherwise unchanged. */
+export function scheduledMemberPhonesJson(phones: string[]): string {
+  return JSON.stringify(phones.map(phone => stripPhoneFormatting(phone)))
+}
+
+export type TruncatedPhoneMatch =
+  | { kind: 'replace'; from: string; to: string }
+  | { kind: 'same'; from: string; to: string }
+  | { kind: 'ambiguous'; from: string; options: string[] }
+  | { kind: 'unmatched'; from: string }
+
+/**
+ * A pending reminder stored only the last 10 digits. The replacement is a saved
+ * student phone whose digits end with those 10. Nothing is invented.
+ */
+export function matchTruncatedPhone(truncated: string, savedPhones: string[]): TruncatedPhoneMatch {
+  const needle = truncated.replace(/\D/g, '')
+  if (needle.length !== 10) return { kind: 'unmatched', from: truncated }
+  const matches = new Map<string, string>()
+  for (const saved of savedPhones) {
+    const digits = stripPhoneFormatting(saved)
+    if (digits.length >= 10 && digits.endsWith(needle)) matches.set(digits, digits)
+  }
+  const options = [...matches.keys()]
+  if (options.length === 0) return { kind: 'unmatched', from: truncated }
+  if (options.length > 1) return { kind: 'ambiguous', from: truncated, options }
+  const to = options[0]
+  if (to === needle) return { kind: 'same', from: truncated, to }
+  return { kind: 'replace', from: truncated, to }
+}
+
 export function phoneJid(digits: string): string {
   return `${digits}@c.us`
 }

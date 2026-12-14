@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getNasarSubcalendarId } from '@/lib/teamup'
-import { sendPrivateMessage, getWhatsAppState } from '@/lib/whatsapp/client'
+import { checkWhatsAppNumber, sendPrivateMessage, getWhatsAppState } from '@/lib/whatsapp/client'
+import { scheduledMemberPhonesJson, stripPhoneFormatting } from '@/lib/phone-normalize'
 import { prisma } from '@/lib/db'
 import { planTruckReminder, truckTrainingScheduleReminderLine } from '@/lib/truck-reminders'
 import { loadStudentCalendarHistory } from '@/lib/student-calendar-history'
@@ -55,8 +56,10 @@ export async function POST(request: NextRequest) {
       )
     }
 
+    const storedPhone = stripPhoneFormatting(studentPhone) || studentPhone
+
     // Prevent concurrent class creation for the same student (race condition guard)
-    const lockKey = studentPhone.replace(/\D/g, '').slice(-10)
+    const lockKey = storedPhone || studentPhone
     const existingLock = activeLocks.get(lockKey)
     if (existingLock) {
       return NextResponse.json(
@@ -91,7 +94,7 @@ export async function POST(request: NextRequest) {
     // Re-read complete history without caching; never trust client/manual numbers.
     let normalizedClasses: TruckClassInput[]
     try {
-      const history = await loadStudentCalendarHistory({ phone: studentPhone, studentName }, new Date(), {
+        const history = await loadStudentCalendarHistory({ phone: storedPhone, studentName }, new Date(), {
         fresh: true, endDate: classes.map(c => c.date).sort().at(-1),
       })
       normalizedClasses = numberTruckBatch(history, classes).sort((a, b) => `${a.date}T${a.startTime}`.localeCompare(`${b.date}T${b.startTime}`))
@@ -138,7 +141,7 @@ export async function POST(request: NextRequest) {
       })
       if (dup) {
         const sameStudent = dup.title.toLowerCase().includes(studentName.toLowerCase()) ||
-          (dup.notes || '').includes(studentPhone)
+          (dup.notes || '').includes(storedPhone) || (dup.notes || '').includes(studentPhone)
         if (sameStudent) {
           duplicates.push(`${studentName} already has a class on ${formatDateDisplay(cls.date)} at ${formatTimeDisplay(cls.startTime)} (${dup.title})`)
         } else {
@@ -169,6 +172,7 @@ export async function POST(request: NextRequest) {
     let studentMessageSent = false
     let teacherMessageSent = false
     const errors: string[] = []
+    const warnings: string[] = []
 
     // Create each event on Teamup (class numbers come from each row)
     for (const cls of normalizedClasses) {
@@ -180,7 +184,7 @@ export async function POST(request: NextRequest) {
         : `Truck Class ${truckClassRange(classNumber, cls.classNumberEnd)}${transTag} - ${studentName}`
 
       const transmissionLabel = transmission === 'auto' ? 'Automatic' : 'Manual'
-      const noteLines = ['TruckClass: yes', `Student: ${studentName}`, `Phone: ${studentPhone}`, `Transmission: ${transmissionLabel}`]
+      const noteLines = ['TruckClass: yes', `Student: ${studentName}`, `Phone: ${storedPhone}`, `Transmission: ${transmissionLabel}`]
       if (cls.isExam) {
         noteLines.push(`Exam: ${cls.examLocation || 'TBD'}`)
         const part = cls.examPart === 'inspection' || cls.examPart === 'practical' || cls.examPart === 'both' ? cls.examPart : 'both'
@@ -231,7 +235,7 @@ export async function POST(request: NextRequest) {
                   teamupEventId,
                   message: plan.message,
                   scheduledAt: plan.scheduledAt,
-                  memberPhones: JSON.stringify([studentPhone]),
+                  memberPhones: scheduledMemberPhonesJson([storedPhone]),
                   classDateISO: plan.classDateISO,
                   classTime: plan.classTime,
                   status: 'pending',
@@ -291,13 +295,28 @@ export async function POST(request: NextRequest) {
           exams: exams.length,
         })
 
-        await sendPrivateMessage(studentPhone, message)
-        studentMessageSent = true
-
-        // Log the sent truck summary
-        await prisma.messageLog.create({
-          data: { type: 'truck-summary', to: studentPhone, toName: studentName, message: message.slice(0, 500), status: 'sent' },
-        }).catch(() => {})
+        const registration = await checkWhatsAppNumber(storedPhone)
+        if (!registration.registered) {
+          const warning = `${storedPhone} is not registered on WhatsApp. The schedule summary was not sent.`
+          warnings.push(warning)
+          errors.push(warning)
+          await prisma.messageLog.create({
+            data: {
+              type: 'truck-summary',
+              to: storedPhone,
+              toName: studentName,
+              message: message.slice(0, 500),
+              status: 'failed',
+              error: warning,
+            },
+          }).catch(() => {})
+        } else {
+          await sendPrivateMessage(storedPhone, message)
+          studentMessageSent = true
+          await prisma.messageLog.create({
+            data: { type: 'truck-summary', to: storedPhone, toName: studentName, message: message.slice(0, 500), status: 'sent' },
+          }).catch(() => {})
+        }
       } else {
         errors.push('Student schedule message: WhatsApp is not connected')
       }
@@ -307,7 +326,7 @@ export async function POST(request: NextRequest) {
 
       // Log the failure
       await prisma.messageLog.create({
-        data: { type: 'truck-summary', to: studentPhone, toName: studentName, message: 'Failed to send truck schedule', status: 'failed', error: err instanceof Error ? err.message : 'Unknown' },
+        data: { type: 'truck-summary', to: storedPhone, toName: studentName, message: 'Failed to send truck schedule', status: 'failed', error: err instanceof Error ? err.message : 'Unknown' },
       }).catch(() => {})
     }
 
@@ -356,6 +375,7 @@ export async function POST(request: NextRequest) {
       classes: normalizedClasses,
       studentMessageSent,
       teacherMessageSent,
+      warnings: warnings.length > 0 ? warnings : undefined,
       errors: errors.length > 0 ? errors : undefined,
     }, { status: eventsCreated === normalizedClasses.length ? 200 : 502 })
   } catch (error) {

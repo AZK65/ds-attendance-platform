@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/db'
 import { staffUnauthorized } from '@/lib/saaq-attestations/http'
+import { stripPhoneFormatting } from '@/lib/phone-normalize'
 import { getTruckPhones, last10 } from '@/lib/truck-students'
 import { rankStudentSuggestions, type StudentSuggestion } from '@/lib/truck-student-suggest'
 
@@ -47,21 +48,21 @@ export async function GET(request: NextRequest) {
     const rows: StudentSuggestion[] = []
     for (const registration of registrations) {
       if (!registration.fullName || !registration.phoneNumber) continue
-      const phone = last10(registration.phoneNumber)
+      const phone = stripPhoneFormatting(registration.phoneNumber)
       rows.push({
         name: registration.fullName,
         phone,
-        vehicleType: registration.vehicleType === 'truck' || truckPhones.has(phone) ? 'truck' : 'car',
+        vehicleType: registration.vehicleType === 'truck' || truckPhones.has(last10(phone)) ? 'truck' : 'car',
         externalStudentId: registration.externalId,
       })
     }
     for (const member of members) {
       const name = member.contact.name || member.contact.pushName || ''
-      const phone = last10(member.phone)
+      const phone = stripPhoneFormatting(member.phone)
       rows.push({
         name,
         phone,
-        vehicleType: member.group.vehicleType === 'truck' || truckPhones.has(phone) ? 'truck' : 'car',
+        vehicleType: member.group.vehicleType === 'truck' || truckPhones.has(last10(phone)) ? 'truck' : 'car',
         externalStudentId: null,
       })
     }

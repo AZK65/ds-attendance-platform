@@ -15,6 +15,7 @@
  *   - DELETE /api/scheduling/events/[id] (cancel)
  */
 import { prisma } from '@/lib/db'
+import { scheduledMemberPhonesJson } from '@/lib/phone-normalize'
 
 export function stripHtml(s: string): string {
   return (s || '').replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]*>/g, '')
@@ -220,7 +221,7 @@ export async function scheduleReminderFromEvent(args: {
       teamupEventId: mergedRows.length === 0 ? teamupEventId : null,
       message: reminderMessage,
       scheduledAt: reminderTime,
-      memberPhones: JSON.stringify([phone]),
+      memberPhones: scheduledMemberPhonesJson([phone]),
       classDateISO,
       classTime: `from ${formatTime12h(mergedStartTime)} to ${formatTime12h(mergedEndTime)}`,
       isGroupMessage: false,

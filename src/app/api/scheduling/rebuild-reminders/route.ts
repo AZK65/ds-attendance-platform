@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/db'
 import { scheduleReminderFromEvent } from '@/lib/in-car-reminders'
 import { planTruckReminder, truckSessionFromEvent } from '@/lib/truck-reminders'
+import { scheduledMemberPhonesJson } from '@/lib/phone-normalize'
 
 const BASE_URL = 'https://api.teamup.com'
 
@@ -87,7 +88,7 @@ export async function POST() {
             teamupEventId: String(event.id),
             message: plan.message,
             scheduledAt: plan.scheduledAt,
-            memberPhones: JSON.stringify([phone]),
+            memberPhones: scheduledMemberPhonesJson([phone]),
             classDateISO: plan.classDateISO,
             classTime: plan.classTime,
             status: 'pending',
