@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/db'
+import { phoneLast10 } from '@/lib/student-match'
+import { lastClassWithZoomFallback, pickLastAndNextClass } from '@/lib/student-list-classes'
 
 const BASE_URL = 'https://api.teamup.com'
 
@@ -114,36 +116,37 @@ export async function POST(request: NextRequest) {
       })
     }
 
+    const memberships = await prisma.groupMember.findMany({
+      select: { phone: true, group: { select: { name: true } } },
+    })
+    const groupsBySuffix = new Map<string, string[]>()
+    for (const membership of memberships) {
+      const suffix = phoneLast10(membership.phone)
+      const name = membership.group.name?.trim()
+      if (!suffix || !name) continue
+      const names = groupsBySuffix.get(suffix) || []
+      if (!names.includes(name)) names.push(name)
+      groupsBySuffix.set(suffix, names)
+    }
+
     const results: Record<string, ClassInfo> = {}
 
     for (const phone of phones) {
       const cleanPhone = phone.replace(/\D/g, '')
       if (!cleanPhone) continue
-      const phoneSuffix = cleanPhone.length >= 10 ? cleanPhone.slice(-10) : cleanPhone
+      const phoneSuffix = phoneLast10(phone)
 
-      // Teamup matches: events whose notes mention "Phone: <digits>"
-      const matchingEvents = allEvents.filter((event) => {
-        const notes = event.notes || ''
-        const phoneMatch = notes.match(/Phone:\s*(\d+)/)
-        if (phoneMatch) return phoneMatch[1] === cleanPhone
-        return false
-      })
-      matchingEvents.sort((a, b) => new Date(a.start_dt).getTime() - new Date(b.start_dt).getTime())
-
-      let lastClass: ClassInfo['lastClass'] = null
-      let nextClass: ClassInfo['nextClass'] = null
-      for (const event of matchingEvents) {
-        const eventTime = new Date(event.start_dt).getTime()
-        if (eventTime <= nowTime) {
-          lastClass = { date: event.start_dt, title: event.title || 'Class' }
-        } else if (!nextClass) {
-          nextClass = { date: event.start_dt, title: event.title || 'Class' }
-        }
-      }
+      const { lastClass: calendarLast, nextClass } = pickLastAndNextClass(
+        allEvents,
+        nowTime,
+        phone,
+        phoneSuffix ? (groupsBySuffix.get(phoneSuffix) || []) : [],
+      )
+      let lastClass: ClassInfo['lastClass'] = calendarLast
 
       // Zoom matches: any record where matchedRecords contains a phone with
-      // the same last-10-digit suffix.
-      if (phoneSuffix.length >= 7) {
+      // the same last-10-digit suffix. Used only when no past calendar class matched.
+      if (!lastClass && phoneSuffix.length >= 7) {
         for (const rec of parsedZoom) {
           const hit = rec.phoneDigits.some(d => {
             return d.includes(phoneSuffix) || phoneSuffix.includes(d.slice(-10))
@@ -154,11 +157,7 @@ export async function POST(request: NextRequest) {
             : 'Theory Class (Zoom)'
           const zoomTime = rec.meetingDate.getTime()
           if (zoomTime <= nowTime) {
-            // Use zoom only if it's more recent than current lastClass
-            const currentLastTime = lastClass ? new Date(lastClass.date).getTime() : 0
-            if (!lastClass || zoomTime > currentLastTime) {
-              lastClass = { date: rec.meetingDate.toISOString(), title: zoomTitle }
-            }
+            lastClass = lastClassWithZoomFallback(null, { date: rec.meetingDate.toISOString(), title: zoomTitle })
           }
           // We only need the most-recent zoom record per phone; records are
           // sorted desc, so we can break after the first hit.

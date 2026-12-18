@@ -2,6 +2,7 @@
 
 import { MorphText } from '@/components/ui/morph-text'
 import { MANUAL_APPROVAL_REASONS, type ManualApprovalReason } from '@/lib/registration-approval'
+import { classColumnLabel } from '@/lib/student-list-classes'
 
 import { useState, useEffect, useRef, useCallback, useMemo, Suspense } from 'react'
 import { useSearchParams } from 'next/navigation'
@@ -1637,7 +1638,7 @@ function StudentsPage() {
                               <Loader2 className="h-3 w-3 animate-spin text-muted-foreground" />
                             ) : classes?.lastClass ? (
                               <span title={classes.lastClass.title}>
-                                {formatRelativeDate(classes.lastClass.date)}
+                                {classColumnLabel(classes.lastClass.date)}
                               </span>
                             ) : (
                               <span className="text-muted-foreground">-</span>
@@ -1648,7 +1649,7 @@ function StudentsPage() {
                               <Loader2 className="h-3 w-3 animate-spin text-muted-foreground" />
                             ) : classes?.nextClass ? (
                               <span className="text-green-700" title={classes.nextClass.title}>
-                                {formatRelativeDate(classes.nextClass.date)}
+                                {classColumnLabel(classes.nextClass.date)}
                               </span>
                             ) : (
                               <span className="text-muted-foreground">-</span>

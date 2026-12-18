@@ -1,6 +1,7 @@
 'use client'
 
 import { Suspense, useState, useEffect, useMemo } from 'react'
+import { phonesMatch } from '@/lib/student-match'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
@@ -285,9 +286,8 @@ function InvoiceHistoryPage() {
 
   function getStudentProfileLink(studentPhone: string | null): { groupId: string; contactId: string } | null {
     if (!studentPhone) return null
-    const phone = studentPhone.replace(/\D/g, '')
     const participants = groupParticipantsData?.participants || []
-    const match = participants.find(p => p.phone === phone)
+    const match = participants.find(p => phonesMatch(p.phone, studentPhone))
     if (match) return { groupId: match.groupId, contactId: match.id }
     return null
   }
@@ -678,7 +678,7 @@ function InvoiceHistoryPage() {
               {refundInvoice && (
                 <>
                   This creates a credit note <span className="font-mono">CR-{refundInvoice.invoiceNumber}</span> for {formatCurrency(refundInvoice.total)} and marks{' '}
-                  <span className="font-mono">{refundInvoice.invoiceNumber}</span> as refunded. It does <strong>not</strong> move any money — refund the customer's card separately in Clover if needed.
+                  <span className="font-mono">{refundInvoice.invoiceNumber}</span> as refunded. It does <strong>not</strong> move any money — refund the customer&apos;s card separately in Clover if needed.
                 </>
               )}
             </DialogDescription>

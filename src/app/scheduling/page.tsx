@@ -59,6 +59,7 @@ import {
 import { Checkbox } from '@/components/ui/checkbox'
 import { TruckStudentNameField } from '@/components/TruckStudentNameField'
 import { stripPhoneFormatting } from '@/lib/phone-normalize'
+import { phonesMatch } from '@/lib/student-match'
 import { TruckExamResultDialog } from '@/components/TruckExamResultDialog'
 import { motion, AnimatePresence } from 'motion/react'
 import Link from 'next/link'
@@ -634,7 +635,7 @@ function SchedulingPage() {
     const participants = groupParticipantsData?.participants || []
     // Try phone match first (group-based profile)
     if (studentPhone) {
-      const match = participants.find(p => p.phone === studentPhone)
+      const match = participants.find(p => phonesMatch(p.phone, studentPhone))
       if (match) {
         return { href: buildGroupHref(match) }
       }

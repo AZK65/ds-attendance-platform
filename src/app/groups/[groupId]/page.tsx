@@ -1,6 +1,7 @@
 'use client'
 
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { phonesMatch } from '@/lib/student-match'
 import { useParams, useRouter } from 'next/navigation'
 import { useState, useMemo } from 'react'
 import { ContactSearchModal } from '@/components/ContactSearchModal'
@@ -2423,7 +2424,7 @@ export default function GroupDetailPage() {
                     setReminderSending(true)
                     setReminderLog(
                       Array.from(selectedMembers).map(phone => {
-                        const p = participants.find(pt => pt.phone === phone)
+                        const p = participants.find(pt => phonesMatch(pt.phone, phone))
                         return {
                           phone,
                           name: p ? (getDisplayName(p) || phone) : phone,
