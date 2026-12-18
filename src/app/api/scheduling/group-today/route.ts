@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/db'
+import { phoneLast10 } from '@/lib/student-match'
 
 const BASE_URL = 'https://api.teamup.com'
 
@@ -111,14 +112,14 @@ export async function GET(req: NextRequest) {
   // 3) Fallback: any signature by ANY member phone in the last 12 h, so the
   //    roster isn't blank when event-title matching fails or when the event
   //    hasn't been created in Teamup for a walk-in class.
-  const memberPhoneSuffixes = new Set(members.map(m => m.phone.slice(-10)))
+  const memberPhoneSuffixes = new Set(members.map(m => phoneLast10(m.phone)).filter(Boolean))
   const recent = await prisma.classSignature.findMany({
     where: { signedAt: { gte: twelveHoursAgo } },
     orderBy: { signedAt: 'desc' },
     select: { studentPhone: true, studentName: true, signedAt: true, eventId: true },
   })
   const signedInLastHours = recent.filter(s =>
-    memberPhoneSuffixes.has(s.studentPhone.replace(/\D/g, '').slice(-10))
+    memberPhoneSuffixes.has(phoneLast10(s.studentPhone))
   )
 
   return NextResponse.json({

@@ -37,6 +37,13 @@ export function phoneLast10(value: string | null | undefined): string {
   return digits.slice(-10)
 }
 
+/** Compare two saved phones after stripping formatting. A leading 1 does not matter. */
+export function phonesMatch(a: string | null | undefined, b: string | null | undefined): boolean {
+  const left = phoneLast10(a)
+  const right = phoneLast10(b)
+  return left.length > 0 && left === right
+}
+
 export function givenPhoneKeys(phone?: string | null, phoneAlt?: string | null): string[] {
   return [...new Set([phoneLast10(phone), phoneLast10(phoneAlt)].filter((key) => key.length > 0))]
 }

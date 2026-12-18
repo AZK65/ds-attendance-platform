@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getWhatsAppState, phoneToJid, sendPrivateMessage, getGroupInviteLink, getGroupParticipants, checkWhatsAppNumber, recordGroupInvite } from '@/lib/whatsapp/client'
 import { prisma } from '@/lib/db'
+import { phoneLast10 } from '@/lib/student-match'
 
 // POST /api/groups/[groupId]/members-bulk
 // Adds ONLY new members to a group — skips anyone already in it
@@ -29,8 +30,8 @@ export async function POST(
       try {
         const waParticipants = await getGroupParticipants(decodedGroupId)
         for (const p of waParticipants) {
-          existingPhones.add(p.phone)
-          existingPhones.add(p.phone.slice(-10))
+          const suffix = phoneLast10(p.phone)
+          if (suffix) existingPhones.add(suffix)
         }
         console.log(`[members-bulk] WhatsApp group has ${waParticipants.length} members`)
       } catch {
@@ -45,15 +46,15 @@ export async function POST(
         select: { phone: true },
       })
       for (const m of sqliteMembers) {
-        existingPhones.add(m.phone)
-        existingPhones.add(m.phone.slice(-10))
+        const suffix = phoneLast10(m.phone)
+        if (suffix) existingPhones.add(suffix)
       }
     }
 
     // Split into existing vs new
     const isExisting = (phone: string) => {
-      const cleaned = phone.replace(/\D/g, '')
-      return existingPhones.has(cleaned) || existingPhones.has(cleaned.slice(-10))
+      const suffix = phoneLast10(phone)
+      return suffix.length > 0 && existingPhones.has(suffix)
     }
 
     const newMembers = members.filter(m => !isExisting(m.phone))

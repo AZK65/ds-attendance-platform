@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/db'
+import { phonesMatch } from '@/lib/student-match'
 import { truckReminderFallsOnTorontoDate, truckReminderMatchesSession } from '@/lib/truck-reminders'
 
 // Cancel pending reminders for a student's specific class (by phone + classDateISO + optional startTime)
@@ -29,7 +30,7 @@ export async function POST(request: NextRequest) {
     const toCancel = pendingReminders.filter(r => {
       try {
         const phones: string[] = JSON.parse(r.memberPhones)
-        if (!phones.includes(phone)) return false
+        if (!phones.some(stored => phonesMatch(stored, phone))) return false
 
         // If startTime is provided, only cancel the reminder for that specific class.
         // In-car reminders are 3 hours before. Truck classes and exams are 24
@@ -70,7 +71,7 @@ export async function POST(request: NextRequest) {
     const truckToCancel = truckReminders.filter(r => {
       try {
         const phones: string[] = JSON.parse(r.memberPhones)
-        if (!phones.includes(phone)) return false
+        if (!phones.some(stored => phonesMatch(stored, phone))) return false
         if (startTime) {
           return truckReminderMatchesSession({
             scheduledAt: r.scheduledAt,

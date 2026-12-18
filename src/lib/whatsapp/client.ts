@@ -2705,13 +2705,17 @@ export async function sendPrivateMessage(phone: string, message: string): Promis
     throw new Error('WhatsApp not connected')
   }
 
-  const chatId = phoneToJid(phone)
-
   const client = state.client as {
     sendMessage: (chatId: string, content: string) => Promise<unknown>
     getChatById: (id: string) => Promise<{ sendSeen: () => Promise<unknown> }>
     getNumberId: (number: string) => Promise<{ _serialized: string } | null>
   }
+
+  const found = await lookupWhatsAppNumber(phone, number => client.getNumberId(number))
+  if (!found.registered || !found.jid) {
+    throw new Error(`${phone.replace(/\D/g, '') || phone} is not registered on WhatsApp`)
+  }
+  const chatId = found.jid
 
   console.log(`Sending private message to ${chatId}`)
 

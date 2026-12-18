@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/db'
 import { getAllStudents } from '@/lib/external-db'
+import { phoneLast10 } from '@/lib/student-match'
 
 // GET - list all certificates with student info (SQLite + MySQL)
 export async function GET() {
@@ -33,13 +34,13 @@ export async function GET() {
     try {
       const allStudents = await getAllStudents()
       // Find MySQL students with cert numbers that don't have a matching SQLite cert
-      const sqlitePhones = new Set(sqliteCerts.map(c => c.student.phone?.slice(-10)).filter(Boolean))
+      const sqlitePhones = new Set(sqliteCerts.map(c => phoneLast10(c.student.phone)).filter(Boolean))
 
       for (const s of allStudents) {
         if (!s.contract_number && !s.user_defined_contract_number) continue
         if (s.contract_number === 0 && !s.user_defined_contract_number) continue
 
-        const ph = s.phone_number?.replace(/\D/g, '').slice(-10) || ''
+        const ph = phoneLast10(s.phone_number)
         if (ph && sqlitePhones.has(ph)) continue // Already has SQLite cert
 
         mysqlCerts.push({
