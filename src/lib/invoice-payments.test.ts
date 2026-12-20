@@ -159,7 +159,7 @@ test('the invoice PDF lists dated payments and still prints the stored remaining
   assert.match(text, /\$100\.00/)
   assert.match(text, /Total paid:/)
   assert.match(text, /\$500\.00/)
-  assert.equal((text.match(/Remaining balance:/g) || []).length, 1)
+  assert.equal((text.match(/Current balance:/g) || []).length, 1)
   assert.match(text, /\$120\.00/)
   assert.doesNotMatch(text, /\bPAID\b/)
   assert.doesNotMatch(text, /2026-03-02/)
@@ -175,7 +175,7 @@ test('an invoice with no earlier payments says so and keeps the stored balance o
   assert.match(text, /No payments yet/)
   assert.match(text, /Total paid:/)
   assert.match(text, /\$0\.00/)
-  assert.equal((text.match(/Remaining balance:/g) || []).length, 1)
+  assert.equal((text.match(/Current balance:/g) || []).length, 1)
   assert.match(text, /\$120\.00/)
 })
 
@@ -186,7 +186,7 @@ test('a paid invoice prints one PAID marker and still one remaining balance', as
     paymentHistory: { payments: [], totalPaid: 0 },
   })
   assert.equal((text.match(/\bPAID\b/g) || []).length, 1)
-  assert.equal((text.match(/Remaining balance:/g) || []).length, 1)
+  assert.equal((text.match(/Current balance:/g) || []).length, 1)
 })
 
 test('unreviewed history prints balance and payments without internal accounting notes', async () => {
@@ -196,14 +196,14 @@ test('unreviewed history prints balance and payments without internal accounting
     notes:'Please keep this receipt.',
     paymentHistory:{throughDate:'2026-11-07',totalPaid:400,payments:[{invoiceNumber:'A',date:'2026-09-01',amount:250,method:'cash',balanceAfter:null},{invoiceNumber:'B',date:'2026-11-07',amount:150,method:'card',balanceAfter:null}]},
   })
-  assert.match(text,/Remaining balance:/)
+  assert.match(text,/Recorded balance:/)
   assert.match(text,/Payments through Nov 7, 2026/)
   assert.match(text,/Total paid:/)
   assert.match(text,/Please keep this receipt\./)
   assert.match(text,/\$600\.00/)
   assert.match(text,/\$400\.00/)
   assert.match(text,/Sep 1, 2026/)
-  assert.doesNotMatch(text,/not confirmed|No payments yet|Recorded balance|Based on the saved|\$750\.00|including this receipt/)
+  assert.doesNotMatch(text,/not confirmed|No payments yet|Based on the saved|\$750\.00|including this receipt/)
 })
 
 test('a credit remains clearly labelled with the shorter invoice wording', async () => {
@@ -211,7 +211,20 @@ test('a credit remains clearly labelled with the shorter invoice wording', async
     ...invoiceBase, remainingBalance: -30,
     paymentHistory: { payments: [], totalPaid: 0 },
   })
-  assert.match(text, /Account credit:/)
+  assert.match(text, /Current account credit:/)
   assert.match(text, /\$30\.00/)
-  assert.doesNotMatch(text, /Remaining balance:|Current account/)
+  assert.doesNotMatch(text, /Remaining balance:|Current balance:/)
+})
+
+test('PDF shows a per-payment running balance when verified', async () => {
+  const text = await pdfText('running-balance.pdf', { ...invoiceBase, remainingBalance: 600,
+    paymentHistory: { totalPaid: 400, startingBalance: 1000, payments: [
+      { invoiceNumber: 'A', date: '2026-09-01', amount: 250, method: 'cash', balanceAfter: 750 },
+      { invoiceNumber: 'B', date: '2026-10-01', amount: 150, method: 'card', balanceAfter: 600 },
+    ] },
+  })
+  assert.match(text, /Balance after/)
+  assert.match(text, /Starting balance:\s+\$1000\.00/)
+  assert.match(text, /\$750\.00/)
+  assert.match(text, /\$600\.00/)
 })

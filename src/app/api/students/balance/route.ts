@@ -3,6 +3,7 @@ import { prisma } from '@/lib/db'
 import { findInvoicesForStudent } from '@/lib/invoice-lookup'
 import { studentBillingSummary } from '@/lib/invoice-billing'
 import { parseExternalStudentId } from '@/lib/invoice-student-id'
+import { verifiedRunningBalances } from '@/lib/invoice-running-balance-server'
 
 // GET /api/students/balance?phone=15145551234
 // Lightweight endpoint returning invoice balance + group link for a student.
@@ -21,6 +22,7 @@ export async function GET(request: NextRequest) {
     const invoices = await findInvoicesForStudent({ externalStudentId, phone, name })
     const totalInvoiced = invoices.reduce((sum, inv) => sum + inv.total, 0)
     const billing = await studentBillingSummary({ externalStudentId, phone, name })
+    const runningBalances = await verifiedRunningBalances(invoices, billing.needsReview)
 
     // Try to resolve phone → groupId for profile linking
     let groupId: string | null = null
@@ -55,11 +57,13 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({
       totalInvoiced: Math.round(totalInvoiced * 100) / 100,
       ...billing,
+      startingBalance: runningBalances?.startingBalance ?? null,
       // The invoice screen must not depend on Zoom, exams, or MySQL profile
       // lookups to display local receipts. A failed request is never an empty history.
       invoices: invoices.map(row => ({ id: row.id, invoiceNumber: row.invoiceNumber,
         invoiceDate: row.invoiceDate, paidAt: row.paidAt, total: row.total,
-        paymentStatus: row.paymentStatus, paymentMethod: row.paymentMethod })),
+        paymentStatus: row.paymentStatus, paymentMethod: row.paymentMethod,
+        balanceAfter: runningBalances?.byInvoiceId[row.id] ?? null })),
       groupId,
       contactId,
     })
