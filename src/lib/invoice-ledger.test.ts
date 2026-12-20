@@ -348,6 +348,36 @@ test('unknown course total does not block a first receipt or fabricate a course 
   assert.equal(await prisma.billingAccount.count({where:{identityKey:'student:921'}}),0)
 })
 
+test('invoice history exposes safe running amounts without changing accounting records',async()=>{
+  const a=await account(972,1000)
+  const first=await receipt(972,a.id,250,'paid')
+  const second=await receipt(972,a.id,150,'paid')
+  await prisma.invoice.update({where:{id:first.id},data:{paidAt:new Date('2026-11-04T15:00:00Z')}})
+  await prisma.invoice.update({where:{id:second.id},data:{paidAt:new Date('2026-11-04T16:00:00Z')}})
+  const before=await prisma.invoice.findMany({where:{externalStudentId:972},orderBy:{invoiceNumber:'asc'}})
+  const balanceRoute=(await import('../app/api/students/balance/route')).GET
+  const response=await balanceRoute(new NextRequest('http://localhost/api/students/balance?externalStudentId=972'))
+  assert.equal(response.status,200)
+  const data=await response.json()
+  assert.equal(data.netBalance,600)
+  assert.equal(data.startingBalance,1000)
+  assert.equal(data.invoices.find((r:{id:string})=>r.id===first.id).balanceAfter,750)
+  assert.equal(data.invoices.find((r:{id:string})=>r.id===second.id).balanceAfter,600)
+  const {loadPaymentHistory}=await import('../app/api/invoice/generate/route')
+  const pdf=await loadPaymentHistory({invoiceNumber:second.invoiceNumber,invoiceDate:second.invoiceDate,studentName:'Test 972',studentPhone:'',externalStudentId:972})
+  assert.equal(pdf.history?.startingBalance,1000)
+  assert.deepEqual(pdf.history?.payments.map(p=>p.balanceAfter),[750,600])
+  assert.deepEqual(await prisma.invoice.findMany({where:{externalStudentId:972},orderBy:{invoiceNumber:'asc'}}),before)
+})
+
+test('unreviewed receipts do not claim a course balance or per-payment balance',async()=>{
+  const invoice=await receipt(973,null,150,'paid')
+  const {loadPaymentHistory}=await import('../app/api/invoice/generate/route')
+  const pdf=await loadPaymentHistory({invoiceNumber:invoice.invoiceNumber,invoiceDate:invoice.invoiceDate,studentName:'Test 973',studentPhone:'',externalStudentId:973})
+  assert.equal(pdf.balance,undefined)
+  assert.equal(pdf.history?.payments[0].balanceAfter,null)
+})
+
 test('new linked invoice PDF includes old confirmed receipts without migrating them',async()=>{
   const old=await receipt(922,null,250,'paid')
   // Older receipt has only a phone, while the new invoice also knows the ID.

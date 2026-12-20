@@ -480,8 +480,8 @@ function InvoicePage() {
       if (externalStudentId != null) params.set('externalStudentId', String(externalStudentId))
       const res = await fetch(`/api/students/balance?${params}`)
       if (!res.ok) throw new Error('Account balance is unavailable. You can still save an invoice; payment history will be checked when preparing the PDF.')
-      return res.json() as Promise<{ totalInvoiced: number; totalPaid: number; openBalance: number; netBalance: number; creditBalance: number; hasAccount: boolean; hasCourseAgreement?: boolean; needsReview: boolean; balanceSource?: string; balanceNote?: string | null; savedBalance?: number | null; knownActivityBalance?: number; historyFingerprint?: string; canConfirmHistory?: boolean; groupId: string | null; contactId: string | null;
-        invoices: { id: string; invoiceNumber: string; invoiceDate: string; paidAt?: string | null; total: number; paymentStatus: string; paymentMethod: string | null }[] }>
+      return res.json() as Promise<{ totalInvoiced: number; totalPaid: number; openBalance: number; netBalance: number; creditBalance: number; startingBalance: number | null; hasAccount: boolean; hasCourseAgreement?: boolean; needsReview: boolean; balanceSource?: string; balanceNote?: string | null; savedBalance?: number | null; knownActivityBalance?: number; historyFingerprint?: string; canConfirmHistory?: boolean; groupId: string | null; contactId: string | null;
+        invoices: { id: string; invoiceNumber: string; invoiceDate: string; paidAt?: string | null; total: number; paymentStatus: string; paymentMethod: string | null; balanceAfter: number | null }[] }>
     },
     enabled: !!(formData.studentPhone || formData.studentName),
   })
@@ -1513,6 +1513,13 @@ function InvoicePage() {
                     {balanceError ? <p role="alert" className="text-sm">Payment history is unavailable. Please retry; no payments have been removed.</p>
                       : !balanceData ? <p role="status" className="text-sm text-muted-foreground">Loading payments…</p>
                       : invoiceHistory.length === 0 ? <p className="text-sm text-muted-foreground">No invoices found for this student.</p> : null}
+                    {balanceData && invoiceHistory.length > 0 && (
+                      <div className="mb-4 flex items-center justify-between gap-4 rounded-lg bg-muted p-4">
+                        <span className="text-sm font-medium">{balanceData.needsReview && balanceData.savedBalance == null ? 'Course balance unavailable' : balanceData.netBalance < 0 ? 'Current account credit' : balanceData.needsReview ? 'Recorded balance' : 'Current balance'}</span>
+                        {!(balanceData.needsReview && balanceData.savedBalance == null) && <span className="text-lg font-semibold tabular-nums">${Math.abs(balanceData.netBalance).toFixed(2)}</span>}
+                      </div>
+                    )}
+                    {balanceData?.startingBalance != null && <p className="mb-3 text-sm text-muted-foreground">Starting balance: ${balanceData.startingBalance.toFixed(2)}</p>}
                     <div className="space-y-2 max-h-96 overflow-y-auto">
                       {invoiceHistory.map(inv => (
                         <Link href={`/invoice/${inv.id}`} target="_blank" key={inv.id} className="flex items-center justify-between gap-2 p-3 rounded-lg border hover:bg-accent/30 transition-colors">
@@ -1521,10 +1528,11 @@ function InvoicePage() {
                             <div>
                               <p className="text-sm font-medium font-mono">{inv.invoiceNumber}</p>
                               <p className="text-xs text-muted-foreground">{inv.invoiceDate}{inv.paymentMethod ? ` · ${inv.paymentMethod}` : ''}</p>
+                              {inv.paymentStatus === 'paid' && <p className="mt-1 text-xs text-muted-foreground">{inv.balanceAfter == null ? 'Balance after payment unavailable' : inv.balanceAfter < 0 ? `Credit after payment: $${Math.abs(inv.balanceAfter).toFixed(2)}` : `Balance after payment: $${inv.balanceAfter.toFixed(2)}`}</p>}
                             </div>
                           </div>
                           <div className="flex items-center gap-3">
-                            <span className="font-mono text-sm font-medium">${inv.total.toFixed(2)}</span>
+                            <span className="font-mono text-sm font-medium">{inv.paymentStatus === 'paid' ? '−' : ''}${inv.total.toFixed(2)}</span>
                             <Badge
                               variant={inv.paymentStatus === 'paid' ? 'default' : 'secondary'}
                               className={`text-[10px] ${

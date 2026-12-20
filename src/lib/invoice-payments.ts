@@ -34,7 +34,7 @@ export interface ListedPayment {
   amount: number
   /** Null when the invoice has no paymentMethod stored. */
   method: string | null
-  /** Legacy snapshots are not a verified running balance; currently always null. */
+  /** Null unless the account history can safely establish this amount. */
   balanceAfter: number | null
   invoiceNumber: string
 }
@@ -43,6 +43,7 @@ export interface PaymentHistory {
   payments: ListedPayment[]
   totalPaid: number
   throughDate?: string
+  startingBalance?: number | null
 }
 
 function createdAtMs(value: Date | string | number | null | undefined): number {
@@ -91,6 +92,10 @@ export function listPriorPayments(
     .sort((a, b) => {
       const byDate = contractPaymentDate(a).localeCompare(contractPaymentDate(b))
       if (byDate !== 0) return byDate
+      if (a.paidAt && b.paidAt) {
+        const byPaid = createdAtMs(a.paidAt) - createdAtMs(b.paidAt)
+        if (byPaid !== 0) return byPaid
+      }
       const byCreated = createdAtMs(a.createdAt) - createdAtMs(b.createdAt)
       if (byCreated !== 0) return byCreated
       return a.invoiceNumber.localeCompare(b.invoiceNumber)

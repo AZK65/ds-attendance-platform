@@ -9,6 +9,8 @@ import { parseExternalStudentId } from '@/lib/invoice-student-id'
 import { prisma } from '@/lib/db'
 import { studentBillingSummary } from '@/lib/invoice-billing'
 import { activeInvoiceWhere } from '@/lib/invoice-deleted'
+import { findInvoicesForStudent } from '@/lib/invoice-lookup'
+import { verifiedRunningBalances } from '@/lib/invoice-running-balance-server'
 
 interface LineItem {
   description: string
@@ -494,6 +496,7 @@ function InvoiceDocument({ data, logoSrc }: { data: InvoiceData; logoSrc: string
       data.paymentHistory ? React.createElement(View, { style: styles.paymentSection },
         React.createElement(Text, { style: styles.paymentTitle }, 'Payment history'),
         data.paymentHistory.throughDate ? React.createElement(Text, { style: styles.paymentEmpty }, `Payments through ${formatPaymentDate(data.paymentHistory.throughDate)}`) : null,
+        data.paymentHistory.startingBalance != null ? React.createElement(Text, { style: styles.paymentEmpty }, `Starting balance: ${formatCurrency(data.paymentHistory.startingBalance)}`) : null,
         data.paymentHistory.payments.length === 0
           ? React.createElement(Text, { style: styles.paymentEmpty }, 'No payments yet')
           : React.createElement(View, null,
@@ -501,15 +504,20 @@ function InvoiceDocument({ data, logoSrc }: { data: InvoiceData; logoSrc: string
                 React.createElement(Text, { style: [styles.paymentDate, styles.paymentHeadText] }, 'Date'),
                 React.createElement(Text, { style: [styles.paymentMethod, styles.paymentHeadText] }, 'Method'),
                 React.createElement(Text, { style: [styles.paymentAmount, styles.paymentHeadText] }, 'Amount'),
+                React.createElement(Text, { style: [styles.paymentBalance, styles.paymentHeadText] }, 'Balance after'),
               ),
               ...data.paymentHistory.payments.map((payment) =>
                 React.createElement(View, { key: payment.invoiceNumber, style: styles.paymentLine, wrap: false },
                   React.createElement(Text, { style: styles.paymentDate }, formatPaymentDate(payment.date)),
                   React.createElement(Text, { style: styles.paymentMethod }, paymentMethodLabel(payment.method)),
                   React.createElement(Text, { style: styles.paymentAmount }, formatCurrency(payment.amount)),
+                  React.createElement(Text, { style: styles.paymentBalance }, payment.balanceAfter == null ? '—' : payment.balanceAfter < 0 ? `${formatCurrency(Math.abs(payment.balanceAfter))} credit` : formatCurrency(payment.balanceAfter)),
                 ),
               ),
             ),
+        data.paymentHistory.payments.some(payment => payment.balanceAfter == null)
+          ? React.createElement(Text, { style: [styles.paymentEmpty, { marginTop: 6 }] }, 'Balance after payment is unavailable where account history is incomplete.')
+          : null,
         React.createElement(View, { style: styles.paymentSummary },
           React.createElement(View, { style: [styles.paymentSummaryRow, styles.paymentSummaryFirst] },
             React.createElement(Text, { style: styles.totalLabel }, 'Total paid:'),
@@ -517,10 +525,12 @@ function InvoiceDocument({ data, logoSrc }: { data: InvoiceData; logoSrc: string
           ),
           printedRemainingBalance(data.remainingBalance) != null
             ? React.createElement(View, { style: styles.paymentSummaryRow },
-                React.createElement(Text, { style: { flex: 1, textAlign: 'right', paddingRight: 15, color: BRAND.red, fontSize: 11, fontWeight: 'bold' } }, (data.remainingBalance ?? 0) < 0 ? 'Account credit:' : 'Remaining balance:'),
+                React.createElement(Text, { style: { flex: 1, textAlign: 'right', paddingRight: 15, color: BRAND.red, fontSize: 11, fontWeight: 'bold' } }, (data.remainingBalance ?? 0) < 0 ? 'Current account credit:' : data.balanceNeedsReview ? 'Recorded balance:' : 'Current balance:'),
                 React.createElement(Text, { style: { width: 100, textAlign: 'right', color: BRAND.red, fontSize: 11, fontWeight: 'bold' } }, formatCurrency(Math.abs(data.remainingBalance ?? 0))),
               )
-            : null,
+            : data.balanceNeedsReview
+              ? React.createElement(Text, { style: [styles.paymentEmpty, { textAlign: 'right' }] }, 'Course balance unavailable')
+              : null,
         ),
       ) : null,
 
@@ -560,18 +570,24 @@ export async function loadPaymentHistory(body: Pick<InvoiceData, 'invoiceNumber'
     // receipts; listPriorPayments also checks shared-phone ambiguity.
     const invoices = await prisma.invoice.findMany({ where: activeInvoiceWhere })
     const billing = await studentBillingSummary({ externalStudentId, phone, name })
+    const ownInvoices = await findInvoicesForStudent({ externalStudentId, phone, name })
+    const runningBalances = await verifiedRunningBalances(ownInvoices, billing.needsReview)
+    const history = listPriorPayments(invoices, {
+      billingAccountId: saved?.billingAccountId,
+      invoiceNumber: body.invoiceNumber,
+      invoiceDate: saved?.invoiceDate || body.invoiceDate,
+      paidAt: saved?.paidAt,
+      externalStudentId,
+      phone,
+      name,
+    })
+    const byNumber = new Map(ownInvoices.map(invoice => [invoice.invoiceNumber, invoice.id]))
+    history.startingBalance = runningBalances?.startingBalance ?? null
+    history.payments = history.payments.map(payment => ({ ...payment, balanceAfter: runningBalances?.byInvoiceId[byNumber.get(payment.invoiceNumber) || ''] ?? null }))
     return {
-      history: listPriorPayments(invoices, {
-        billingAccountId: saved?.billingAccountId,
-        invoiceNumber: body.invoiceNumber,
-        invoiceDate: saved?.invoiceDate || body.invoiceDate,
-        paidAt: saved?.paidAt,
-        externalStudentId,
-        phone,
-        name,
-      }),
+      history,
       paymentStatus,
-      balance: billing.netBalance,
+      balance: billing.needsReview && billing.savedBalance == null ? undefined : billing.netBalance,
       needsReview: billing.needsReview,
       balanceNote: billing.balanceNote,
     }
