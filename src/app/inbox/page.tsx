@@ -87,6 +87,8 @@ interface Message {
 }
 
 interface OutgoingMessage {
+  chatId: string
+  historyLimit: number
   message: string
   file: File | null
   previewUrl: string | null
@@ -509,6 +511,7 @@ function MessageBubble({
 
 export default function InboxPage() {
   const [selectedChatId, setSelectedChatId] = useState<string | null>(null)
+  const selectedChatRef = useRef<string | null>(null)
   const [phoneDialogOpen, setPhoneDialogOpen] = useState(false)
   const [selectedSystemMessage, setSelectedSystemMessage] = useState<Message | null>(null)
   const [openImage, setOpenImage] = useState<{ url: string; name: string } | null>(null)
@@ -627,17 +630,17 @@ export default function InboxPage() {
   // ── Send mutation ──────────────────────────────────────────
 
   const sendMutation = useMutation({
-    mutationFn: async ({ message, file }: OutgoingMessage) => {
-      if (!selectedChatId) throw new Error('No chat selected')
+    mutationFn: async ({ chatId, message, file }: OutgoingMessage) => {
+      if (!chatId) throw new Error('No chat selected')
       let res: Response
       if (file) {
         const form = new FormData()
-        form.set('chatId', selectedChatId)
+        form.set('chatId', chatId)
         form.set('message', message)
         form.set('file', file)
         res = await fetch('/api/inbox/media', { method: 'POST', body: form })
       } else {
-        res = await fetch(`/api/inbox/chats/${encodeURIComponent(selectedChatId)}/messages`, {
+        res = await fetch(`/api/inbox/chats/${encodeURIComponent(chatId)}/messages`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ message })
@@ -649,12 +652,13 @@ export default function InboxPage() {
       }
       return res.json()
     },
-    onMutate: async ({ message, file, previewUrl }) => {
+    onMutate: async ({ chatId, historyLimit, message, file, previewUrl }) => {
       // Optimistic update
-      await queryClient.cancelQueries({ queryKey: messageQueryKey })
-      const previousMessages = queryClient.getQueryData(messageQueryKey)
+      const queryKey = ['inbox-messages', chatId, historyLimit] as const
+      await queryClient.cancelQueries({ queryKey })
+      const previousMessages = queryClient.getQueryData(queryKey)
 
-      queryClient.setQueryData(messageQueryKey, (old: { messages: Message[]; connected: boolean } | undefined) => {
+      queryClient.setQueryData(queryKey, (old: { messages: Message[]; connected: boolean } | undefined) => {
         const optimistic: Message = {
           id: `optimistic-${Date.now()}`,
           body: message,
@@ -673,18 +677,29 @@ export default function InboxPage() {
         }
       })
 
-      return { previousMessages }
+      return { previousMessages, queryKey }
     },
     onError: (_err, _message, context) => {
       // Rollback on error
       if (context?.previousMessages) {
-        queryClient.setQueryData(messageQueryKey, context.previousMessages)
+        queryClient.setQueryData(context.queryKey, context.previousMessages)
       }
     },
-    onSettled: (_data, _error, variables) => {
-      if (variables.previewUrl) URL.revokeObjectURL(variables.previewUrl)
+    onSuccess: (_data, variables) => {
+      if (selectedChatRef.current === variables.chatId) {
+        setMessageInput(current => current.trim() === variables.message ? '' : current)
+        setAttachment(current => current === variables.file ? null : current)
+        setAttachmentPreview(current => current === variables.previewUrl ? null : current)
+        setAttachmentError(null)
+        if (fileInputRef.current) fileInputRef.current.value = ''
+        if (textareaRef.current) textareaRef.current.style.height = 'auto'
+      }
+    },
+    onSettled: (_data, error, variables) => {
+      // Keep a failed attachment and its preview available for a deliberate retry.
+      if (!error && variables.previewUrl) URL.revokeObjectURL(variables.previewUrl)
       // Refetch to get server state
-      queryClient.invalidateQueries({ queryKey: ['inbox-messages', selectedChatId] })
+      queryClient.invalidateQueries({ queryKey: ['inbox-messages', variables.chatId] })
       queryClient.invalidateQueries({ queryKey: ['inbox-chats'] })
     }
   })
@@ -734,22 +749,15 @@ export default function InboxPage() {
 
   const openChat = (chatId: string | null) => {
     clearAttachment()
+    selectedChatRef.current = chatId
     setSelectedChatId(chatId)
   }
 
   const handleSend = () => {
     const text = messageInput.trim()
-    if ((!text && !attachment) || sendMutation.isPending) return
-    sendMutation.mutate({ message: text, file: attachment, previewUrl: attachmentPreview })
-    setMessageInput('')
-    setAttachment(null)
-    setAttachmentPreview(null)
+    if (!selectedChatId || (!text && !attachment) || sendMutation.isPending) return
+    sendMutation.mutate({ chatId: selectedChatId, historyLimit: currentLimit, message: text, file: attachment, previewUrl: attachmentPreview })
     setAttachmentError(null)
-    if (fileInputRef.current) fileInputRef.current.value = ''
-    // Reset textarea height
-    if (textareaRef.current) {
-      textareaRef.current.style.height = 'auto'
-    }
   }
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -1071,6 +1079,7 @@ export default function InboxPage() {
                   <button
                     type="button"
                     onClick={clearAttachment}
+                    disabled={sendMutation.isPending}
                     className="grid h-9 w-9 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-background hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                     aria-label="Remove attachment"
                   >
@@ -1097,6 +1106,7 @@ export default function InboxPage() {
                 <textarea
                   ref={textareaRef}
                   value={messageInput}
+                  disabled={sendMutation.isPending}
                   onChange={handleTextareaInput}
                   onPaste={handlePaste}
                   onKeyDown={handleKeyDown}

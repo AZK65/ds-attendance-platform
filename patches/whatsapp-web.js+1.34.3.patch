@@ -155,7 +155,7 @@ index ae4c95d..aa6aa86 100644
              } catch (err) {
                  if(err.name === 'ServerStatusCodeError') return false;
 diff --git a/node_modules/whatsapp-web.js/src/util/Injected/Utils.js b/node_modules/whatsapp-web.js/src/util/Injected/Utils.js
-index 8317d2b..96df416 100644
+index 8317d2b..233f574 100644
 --- a/node_modules/whatsapp-web.js/src/util/Injected/Utils.js
 +++ b/node_modules/whatsapp-web.js/src/util/Injected/Utils.js
 @@ -3,6 +3,51 @@
@@ -210,7 +210,13 @@ index 8317d2b..96df416 100644
      window.WWebJS.forwardMessage = async (chatId, msgId) => {
          const msg = window.Store.Msg.get(msgId) || (await window.Store.Msg.getMessagesById([msgId]))?.messages?.[0];
          const chat = await window.WWebJS.getChat(chatId, { getAsModel: false });
-@@ -370,7 +415,7 @@ exports.LoadUtils = () => {
+@@ -299,2 +344,5 @@ exports.LoadUtils = () => {
+             ...extraOptions
+         };
++        // MediaData may carry a private model ID which collides with the
++        // outgoing Msg model's ID. Preserve the generated message key.
++        delete message.__x_id;
+@@ -370,7 +418,7 @@ exports.LoadUtils = () => {
  
          if (options.waitUntilMsgSent) await sendMsgResultPromise;
  
@@ -219,7 +225,7 @@ index 8317d2b..96df416 100644
      };
  	
      window.WWebJS.editMessage = async (msg, content, options = {}) => {
-@@ -407,7 +452,7 @@ exports.LoadUtils = () => {
+@@ -407,7 +455,7 @@ exports.LoadUtils = () => {
          };
  
          await window.Store.EditMessage.sendMessageEdit(msg, content, internalOptions);
@@ -228,7 +234,7 @@ index 8317d2b..96df416 100644
      };
  
      window.WWebJS.toStickerData = async (mediaInfo) => {
-@@ -544,6 +589,7 @@ exports.LoadUtils = () => {
+@@ -544,6 +592,7 @@ exports.LoadUtils = () => {
  
      window.WWebJS.getMessageModel = (message) => {
          const msg = message.serialize();
@@ -236,7 +242,7 @@ index 8317d2b..96df416 100644
  
          msg.isEphemeral = message.isEphemeral;
          msg.isStatusV3 = message.isStatusV3;
-@@ -563,7 +609,7 @@ exports.LoadUtils = () => {
+@@ -563,7 +612,7 @@ exports.LoadUtils = () => {
          }
  
          if (typeof msg.id.remote === 'object') {
@@ -245,7 +251,7 @@ index 8317d2b..96df416 100644
          }
  
          delete msg.pendingAckUpdate;
-@@ -643,23 +689,43 @@ exports.LoadUtils = () => {
+@@ -643,23 +692,43 @@ exports.LoadUtils = () => {
          };
      };
  
@@ -293,7 +299,7 @@ index 8317d2b..96df416 100644
          model.isGroup = false;
          model.isMuted = chat.mute?.expiration !== 0;
          if (isChannel) {
-@@ -670,27 +736,38 @@ exports.LoadUtils = () => {
+@@ -670,27 +739,38 @@ exports.LoadUtils = () => {
  
          if (chat.groupMetadata) {
              model.isGroup = true;
@@ -343,7 +349,7 @@ index 8317d2b..96df416 100644
                  : null;
              lastMessage && (model.lastMessage = window.WWebJS.getMessageModel(lastMessage));
          }
-@@ -704,6 +781,7 @@ exports.LoadUtils = () => {
+@@ -704,6 +784,7 @@ exports.LoadUtils = () => {
  
      window.WWebJS.getContactModel = contact => {
          let res = contact.serialize();

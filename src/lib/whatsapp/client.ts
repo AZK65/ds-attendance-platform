@@ -6,6 +6,7 @@ import { isValidWhatsAppQr } from './qr-payload'
 import { prisma } from '@/lib/db'
 import { handleInboundMessage, pauseForAdminReply, logAdminMessage, logBotSendSuccess, logBotSendFailure } from '@/lib/bot/handle-message'
 import { capturePaperExamMedia, findActivePaperExamGroupForSender, hasActivePaperExamSession } from '@/lib/paper-exam'
+import { mediaSendOptions, requireMediaSendResult } from '@/lib/whatsapp/media-send'
 import {
   ingestGroupMembershipNotice,
   noticeEventId,
@@ -3277,10 +3278,11 @@ export async function sendMediaToChat(
   }
   const { MessageMedia } = await import('whatsapp-web.js')
   const media = new MessageMedia(mimetype, base64Data, filename)
-  const options = { caption: caption?.trim() || undefined }
+  const options = mediaSendOptions(mimetype, caption)
 
   try {
-    await client.sendMessage(chatId, media, options)
+    const result = await client.sendMessage(chatId, media, options)
+    requireMediaSendResult(result)
     console.log(`[sendMediaToChat] sent ${mimetype} to ${chatId}`)
   } catch (error) {
     const errMsg = error instanceof Error ? error.message : String(error)
@@ -3296,7 +3298,8 @@ export async function sendMediaToChat(
         await chat.sendSeen().catch(() => {})
       } catch { /* resolving the id is the useful part */ }
       await new Promise(resolve => setTimeout(resolve, 1000))
-      await client.sendMessage(resolvedId, media, options)
+      const result = await client.sendMessage(resolvedId, media, options)
+      requireMediaSendResult(result)
       console.log(`[sendMediaToChat] sent ${mimetype} to ${resolvedId} after LID resolution`)
       return
     }
