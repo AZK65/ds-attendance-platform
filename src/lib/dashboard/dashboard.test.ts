@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { parseStatementCsv } from './csv'
 import { cleanMerchant, isCloverDeposit, rowFingerprint } from './merchant'
-import { resolveDateRange, weekBounds, percentChange } from './dates'
+import { resolveDateRange, weekBounds, percentChange, monthsBefore } from './dates'
+import { enrolledInLastYear } from './recent'
 import { paymentBucket, programFromInvoiceText, registrationPaymentOpen } from './program'
 
 test('csv reads debit and credit columns', () => {
@@ -63,4 +64,19 @@ test('confirmed registrations stay open until captured or paid', () => {
 test('percent change is null when the previous month is zero', () => {
   assert.equal(percentChange(100, 0), null)
   assert.equal(percentChange(90, 100), -10)
+})
+
+test('twelve months before a day keeps the same day of month', () => {
+  assert.equal(monthsBefore('2026-12-22', 12), '2025-12-22')
+})
+
+test('old roster rows stay out unless a recent registration enrolls them', () => {
+  const since = '2025-12-22'
+  assert.equal(enrolledInLastYear({ phone: '5145550101', createdOn: '2023-04-01' }, [], since), false)
+  assert.equal(enrolledInLastYear({ phone: '5145550101', createdOn: '2026-03-01' }, [], since), true)
+  assert.equal(enrolledInLastYear(
+    { phone: '5145550101', createdOn: '2023-04-01' },
+    [{ phoneNumber: '15145550101', createdAt: new Date('2026-06-01T15:00:00Z'), confirmedAt: new Date('2026-06-02T15:00:00Z') }],
+    since,
+  ), true)
 })
