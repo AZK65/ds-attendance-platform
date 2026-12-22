@@ -104,16 +104,23 @@ export function cleanPaidFor(raw: string | null | undefined, program: Program): 
 export function titleCaseName(name: string): string {
   const trimmed = name.replace(/\s+/g, ' ').trim()
   if (!trimmed) return 'Customer'
-  const letters = trimmed.replace(/[^A-Za-zÀ-ÿ]/g, '')
-  if (!letters || letters !== letters.toUpperCase()) return trimmed
-  return trimmed.toLowerCase().replace(/(^|[\s'-])(\S)/g, (_, lead: string, char: string) => lead + char.toUpperCase())
+  return trimmed.split(' ').map(word => {
+    const letters = word.replace(/[^A-Za-zÀ-ÿ]/g, '')
+    if (!letters) return word
+    const upper = letters.toUpperCase()
+    const lower = letters.toLowerCase()
+    const alreadyTitle = letters[0] === upper[0] && letters.slice(1) === lower.slice(1)
+    if (alreadyTitle) return word
+    if (letters !== upper && letters !== lower) return word
+    return word.toLowerCase().replace(/[A-Za-zÀ-ÿ]/, char => char.toUpperCase())
+  }).join(' ')
 }
 
 export function nameInitials(name: string): string {
   const parts = titleCaseName(name).split(' ').filter(Boolean)
   const first = parts[0]?.[0] || 'C'
-  const last = parts.length > 1 ? parts[parts.length - 1][0] : ''
-  return `${first}${last}`.toUpperCase()
+  const second = parts[1]?.[0] || ''
+  return `${first}${second}`.toUpperCase()
 }
 
 export interface ProgramSignals {
