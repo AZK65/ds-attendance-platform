@@ -6,6 +6,7 @@ import {
   inRange,
   monthKey,
   monthLabel,
+  monthsBefore,
   monthsBetween,
   percentChange,
   previousMonthRange,
@@ -16,6 +17,7 @@ import {
 import { buildMoneyMonths, sumMoney } from '@/lib/dashboard/money'
 import { buildPeople, loadProgramSignals, type DashboardPerson } from '@/lib/dashboard/people'
 import { programMatches, registrationPaymentOpen, type ProgramFilter } from '@/lib/dashboard/program'
+import { enrolledInLastYear } from '@/lib/dashboard/recent'
 import {
   buildCarProgress,
   carStage,
@@ -39,6 +41,12 @@ export interface AttentionItem {
   name: string
   detail: string
   href: string | null
+}
+
+const RECENT_MONTHS = 12
+
+function recentSince(today: string): string {
+  return monthsBefore(today, RECENT_MONTHS)
 }
 
 function daysBetween(from: string, to: string): number {
@@ -111,7 +119,9 @@ export async function buildOverview(range: DateRange, program: ProgramFilter, no
   const cardPending = unpaid.filter(row => (row.paymentStatus || '').includes('card') || row.paymentStatus === 'checkout_pending' || row.paymentStatus === 'authorized' || row.paymentStatus === 'failed').length
   const cashPending = unpaid.filter(row => (row.paymentStatus || '').includes('cash')).length
 
+  const sinceYear = recentSince(today)
   const missingPhase1 = program === 'class1' ? [] : visible.flatMap(person => {
+    if (!enrolledInLastYear(person, data.signals.registrations, sinceYear)) return []
     if (person.program !== 'class5' && person.program !== 'unknown') return []
     if (person.program === 'unknown' && program === 'class5') return []
     const progress = data.car.get(person.phone)
@@ -219,7 +229,7 @@ export async function buildOverview(range: DateRange, program: ProgramFilter, no
         key: 'phase1',
         count: missingPhase1.length,
         title: 'Car students possibly missing a phase 1 certificate',
-        detail: '5 or more theory modules done, no certificate on file · check',
+        detail: 'Last 12 months · 5 or more theory modules done, no certificate on file · check',
         items: missingPhase1,
       },
       {
@@ -363,7 +373,9 @@ export async function buildStudents(range: DateRange, program: ProgramFilter, no
     }
   }
 
-  const stuck = visible.flatMap(person => {
+  const sinceYear = recentSince(today)
+  const stuckAll = visible.flatMap(person => {
+    if (!enrolledInLastYear(person, data.signals.registrations, sinceYear)) return []
     const truck = data.truckByPhone.get(person.phone)
     const car = data.car.get(person.phone)
     const theory = person.program === 'class1' ? theoryCountForTruck(person, data.events, today) : null
@@ -391,8 +403,9 @@ export async function buildStudents(range: DateRange, program: ProgramFilter, no
       inactiveDays: inactive,
       reason: truck?.stuck ? 'No class booked' : `No class or activity since ${last}`,
       href: person.profileHref || truck?.profileHref || null,
+      createdOn: person.createdOn,
     }]
-  }).sort((a, b) => b.inactiveDays - a.inactiveDays).slice(0, 40)
+  }).sort((a, b) => a.inactiveDays - b.inactiveDays || (b.createdOn || '').localeCompare(a.createdOn || ''))
 
   const thisMonth = currentMonthRange(now)
   return {
@@ -420,7 +433,16 @@ export async function buildStudents(range: DateRange, program: ProgramFilter, no
       avgSessions: sessionCount ? Math.round((sessionsDone / sessionCount) * 10) / 10 : 0,
       approximate: true,
     },
-    stuck,
+    stuck: stuckAll.map(row => ({
+      id: row.id,
+      name: row.name,
+      program: row.program,
+      stage: row.stage,
+      inactiveDays: row.inactiveDays,
+      reason: row.reason,
+      href: row.href,
+    })),
+    stuckTotal: stuckAll.length,
   }
 }
 

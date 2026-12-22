@@ -183,6 +183,7 @@ type StudentsData = {
   truck: { enrolled: number; avgPractical: number; stages: { registered: number; theory: number; practical: number; road: number; finished: number } }
   car: { enrolled: number; avgSessions: number; stages: { registered: number; theory: number; phase1: number; incar: number; full: number } }
   stuck: Array<{ id: string; name: string; program: string; stage: string; inactiveDays: number; reason: string; href: string | null }>
+  stuckTotal: number
 }
 type ExpenseRow = { id: string; postedOn: string; description: string; amount: number; categoryId: string | null; categorySource: string; needsReview: boolean; excluded: boolean }
 type ExpensesData = {
@@ -439,6 +440,7 @@ function Stage({ label, hint, count, total, color }: { label: string; hint?: str
 }
 
 function StudentsTab({ data, error, loading }: { data: StudentsData | undefined; error: Error | null; loading: boolean }) {
+  const [stuckShown, setStuckShown] = useState(40)
   if (loading) return <p className="dash-sub">Loading students…</p>
   if (error || !data) return <p className="dash-error">Students could not be loaded.</p>
   return (
@@ -493,13 +495,13 @@ function StudentsTab({ data, error, loading }: { data: StudentsData | undefined;
         </div>
       </div>
       <div className="dash-card" style={{ marginTop: 16 }}>
-        <div className="dash-card-h"><div><div className="dash-card-t">Stuck / inactive</div><div className="dash-card-d">No class or activity in 14+ days and nothing booked</div></div><span className="dash-tag">{data.stuck.length} students</span></div>
+        <div className="dash-card-h"><div><div className="dash-card-t">Stuck / inactive</div><div className="dash-card-d">Created or enrolled in the last 12 months · no class or activity in 14+ days and nothing booked</div></div><span className="dash-tag">{data.stuckTotal} students</span></div>
         <div className="dash-card-b dash-scroll">
           <table>
             <thead><tr><th>Student</th><th>Program</th><th>Stage</th><th>Inactive for</th><th>Why flagged</th><th></th></tr></thead>
             <tbody>
               {data.stuck.length === 0 && <tr><td colSpan={6}>No stuck students right now.</td></tr>}
-              {data.stuck.map(row => (
+              {data.stuck.slice(0, stuckShown).map(row => (
                 <tr key={row.id}>
                   <td><b style={{ fontWeight: 500 }}>{row.name}</b></td>
                   <td><span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}><i className="dash-dot" style={{ background: row.program === 'class1' ? '#7E57C2' : '#66BB6A' }} />{row.program === 'class1' ? 'Class 1' : row.program === 'class5' ? 'Class 5' : 'Unknown'}</span></td>
@@ -511,6 +513,11 @@ function StudentsTab({ data, error, loading }: { data: StudentsData | undefined;
               ))}
             </tbody>
           </table>
+          {data.stuck.length > stuckShown && (
+            <button className="dash-btn sm" type="button" style={{ marginTop: 12 }} onClick={() => setStuckShown(count => count + 40)}>
+              Show more
+            </button>
+          )}
         </div>
       </div>
     </>

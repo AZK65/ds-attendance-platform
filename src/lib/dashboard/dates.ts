@@ -46,6 +46,15 @@ export function addMonths(key: string, delta: number): string {
   return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}`
 }
 
+/** Calendar day `months` before the given Toronto day. */
+export function monthsBefore(isoDate: string, months: number): string {
+  const year = Number(isoDate.slice(0, 4))
+  const month = Number(isoDate.slice(5, 7))
+  const day = Number(isoDate.slice(8, 10))
+  const date = new Date(Date.UTC(year, month - 1 - months, day))
+  return date.toISOString().slice(0, 10)
+}
+
 export function startOfMonth(key: string): string {
   return `${key}-01`
 }
