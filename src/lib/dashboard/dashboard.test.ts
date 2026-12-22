@@ -4,7 +4,7 @@ import { parseStatementCsv } from './csv'
 import { cleanMerchant, isCloverDeposit, rowFingerprint } from './merchant'
 import { resolveDateRange, weekBounds, percentChange, monthsBefore } from './dates'
 import { enrolledInLastYear } from './recent'
-import { invoicePaidFor, paymentBucket, paymentMethodLabel, programFromInvoiceText, registrationPaymentOpen } from './program'
+import { cleanPaidFor, invoicePaidFor, paymentBucket, paymentMethodLabel, programFromInvoiceText, registrationPaymentOpen, titleCaseName } from './program'
 
 test('csv reads debit and credit columns', () => {
   const parsed = parseStatementCsv([
@@ -58,11 +58,22 @@ test('paid-for text comes from invoice line descriptions', () => {
 })
 
 test('recent payment labels follow the stored invoice method', () => {
-  assert.equal(paymentMethodLabel('card'), 'Card / Clover')
-  assert.equal(paymentMethodLabel('online'), 'Card / Clover')
+  assert.equal(paymentMethodLabel('card'), 'Card')
+  assert.equal(paymentMethodLabel('online'), 'Card')
   assert.equal(paymentMethodLabel('cash'), 'Cash')
   assert.equal(paymentMethodLabel(null), null)
-  assert.equal(paymentMethodLabel(null, true), 'Card / Clover')
+  assert.equal(paymentMethodLabel(null, true), 'Card')
+})
+
+test('recent payment descriptions collapse to a short label', () => {
+  assert.equal(cleanPaidFor('New Car Complete Course — #2 Payment - Learners Certificate Pickup', 'class5'), "Car course · 2nd payment · Learner's certificate pickup")
+  assert.equal(cleanPaidFor('CAR', 'class5'), 'Car course · payment')
+  assert.equal(cleanPaidFor('TRUCK', 'class1'), 'Truck course · payment')
+  assert.equal(cleanPaidFor('Class 5 (Car) — First payment (Registration)', 'class5'), 'Class 5 (car) · 1st payment · Registration')
+  assert.equal(cleanPaidFor('Class 1 (Truck) Service Contract — Initial registration fee', 'class1'), 'Class 1 (truck) · Initial registration fee')
+  assert.equal(cleanPaidFor('N/A', 'class5'), 'Car course · payment')
+  assert.equal(cleanPaidFor('', 'unknown'), 'Payment')
+  assert.equal(titleCaseName('SAMIR KHAN'), 'Samir Khan')
 })
 
 test('invoice wording can name the program', () => {
