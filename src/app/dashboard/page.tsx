@@ -156,7 +156,7 @@ export default function DashboardPage() {
           ))}
         </div>
 
-        {tab === 'overview' && <OverviewTab data={overview.data} error={overview.error} loading={overview.isLoading} />}
+        {tab === 'overview' && <OverviewTab data={overview.data} error={overview.error} loading={overview.isLoading} onViewMoney={() => setTab('money')} />}
         {tab === 'money' && <MoneyTab data={moneyQuery.data} error={moneyQuery.error} loading={moneyQuery.isLoading} />}
         {tab === 'students' && <StudentsTab data={students.data} error={students.error} loading={students.isLoading} />}
         {tab === 'expenses' && <ExpensesTab data={expenses.data} error={expenses.error} loading={expenses.isLoading} query={query} />}
@@ -170,6 +170,7 @@ type OverviewData = {
   kpis: { revenue: number; revenueChange: number | null; profit: number; profitChange: number | null; expensesRecorded: boolean; activeStudents: number; activeChange: number; newStudents: number; newChange: number; compareLabel: string }
   revenueByMonth: Array<{ month: string; label: string; revenue: number }>
   chartNote: string
+  recentPayments: Array<{ id: string; name: string; program: string; paidFor: string | null; method: string | null; amount: number; date: string }>
   attention: AttentionRow[]
   week: { label: string; classes: { total: number; truck: number; car: number }; road: { total: number; truck: number; car: number }; theory: { total: number; truck: number; car: number } }
 }
@@ -197,7 +198,7 @@ type ExpensesData = {
 }
 type PreviewData = { fileName: string; newCount: number; duplicateCount: number; duplicateFile: boolean; rows: Array<{ rowFingerprint: string; postedOn: string; description: string; amountCents: number; duplicate: boolean; categoryName: string | null }> }
 
-function OverviewTab({ data, error, loading }: { data: OverviewData | undefined; error: Error | null; loading: boolean }) {
+function OverviewTab({ data, error, loading, onViewMoney }: { data: OverviewData | undefined; error: Error | null; loading: boolean; onViewMoney: () => void }) {
   const [open, setOpen] = useState<string | null>(null)
   if (loading) return <p className="dash-sub">Loading overview…</p>
   if (error || !data) return <p className="dash-error">Overview could not be loaded.</p>
@@ -218,6 +219,7 @@ function OverviewTab({ data, error, loading }: { data: OverviewData | undefined;
         <Kpi label="New this month" value={String(data.kpis.newStudents)} icon={<UserPlus size={15} />} foot={<><span className={`dash-delta ${data.kpis.newChange >= 0 ? 'up' : 'down'}`}>{data.kpis.newChange > 0 ? '+' : ''}{data.kpis.newChange}</span><span>vs {data.kpis.compareLabel}</span></>} />
       </div>
       <div className="dash-two">
+        <div className="dash-stack">
         <div className="dash-card">
           <div className="dash-card-h">
             <div><div className="dash-card-t">Revenue by month</div><div className="dash-card-d">Paid invoices, by invoice date · includes GST/QST</div></div>
@@ -241,6 +243,36 @@ function OverviewTab({ data, error, loading }: { data: OverviewData | undefined;
             </div>
             <div className="dash-card-d" style={{ marginTop: 10 }}>{data.chartNote}</div>
           </div>
+        </div>
+        <div className="dash-card">
+          <div className="dash-card-h">
+            <div><div className="dash-card-t">Recent payments</div><div className="dash-card-d">Paid invoices · includes GST/QST · newest first</div></div>
+            <button className="dash-btn sm" type="button" onClick={onViewMoney}>View all</button>
+          </div>
+          <div className="dash-card-b dash-scroll">
+            {data.recentPayments.length === 0 ? <p className="dash-sub">No paid invoices in this range.</p> : (
+              <table>
+                <thead><tr><th>Student</th><th>For</th><th>Method</th><th className="num">Amount</th><th className="num">Date</th></tr></thead>
+                <tbody>
+                  {data.recentPayments.map(row => (
+                    <tr key={row.id}>
+                      <td>
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+                          <i className="dash-dot" style={{ background: row.program === 'class1' ? '#7E57C2' : row.program === 'class5' ? '#66BB6A' : '#d4d4d4' }} />
+                          {row.name}
+                        </span>
+                      </td>
+                      <td style={{ maxWidth: 220, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={row.paidFor || undefined}>{row.paidFor || '—'}</td>
+                      <td>{row.method || '—'}</td>
+                      <td className="num">{money(row.amount)}</td>
+                      <td className="num" style={{ whiteSpace: 'nowrap', color: '#666' }}>{row.date}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        </div>
         </div>
         <div>
           <div className="dash-card">

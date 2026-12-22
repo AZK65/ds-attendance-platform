@@ -14,9 +14,9 @@ import {
   weekBounds,
   type DateRange,
 } from '@/lib/dashboard/dates'
-import { buildMoneyMonths, sumMoney } from '@/lib/dashboard/money'
+import { buildMoneyMonths, loadPaidInvoices, sumMoney } from '@/lib/dashboard/money'
 import { buildPeople, loadProgramSignals, type DashboardPerson } from '@/lib/dashboard/people'
-import { programMatches, registrationPaymentOpen, type ProgramFilter } from '@/lib/dashboard/program'
+import { classifyPhone, invoiceLineText, invoicePaidFor, paymentMethodLabel, programMatches, registrationPaymentOpen, type ProgramFilter } from '@/lib/dashboard/program'
 import { enrolledInLastYear } from '@/lib/dashboard/recent'
 import {
   buildCarProgress,
@@ -192,6 +192,25 @@ export async function buildOverview(range: DateRange, program: ProgramFilter, no
   }
 
   const firstInvoice = chart.find(row => row.revenue > 0)
+  const paid = await loadPaidInvoices()
+  const recentPayments = paid
+    .filter(invoice => inRange(invoice.invoiceDate, range.start, range.end))
+    .map(invoice => {
+      const programName = classifyPhone(invoice.studentPhone, data.signals, invoiceLineText(invoice.lineItems))
+      return { invoice, programName }
+    })
+    .filter(row => programMatches(row.programName, program))
+    .sort((a, b) => b.invoice.invoiceDate.localeCompare(a.invoice.invoiceDate) || b.invoice.createdAt.getTime() - a.invoice.createdAt.getTime())
+    .slice(0, 10)
+    .map(row => ({
+      id: row.invoice.id,
+      name: row.invoice.studentName || 'Customer',
+      program: row.programName,
+      method: paymentMethodLabel(row.invoice.paymentMethod, row.invoice.cloverPaid),
+      paidFor: invoicePaidFor(row.invoice.lineItems),
+      amount: Math.round(row.invoice.total * 100) / 100,
+      date: row.invoice.invoiceDate.slice(0, 10),
+    }))
 
   return {
     range,
@@ -212,6 +231,7 @@ export async function buildOverview(range: DateRange, program: ProgramFilter, no
     chartNote: firstInvoice
       ? `Invoices start in ${monthLabel(firstInvoice.month, true)}. ${monthLabel(monthKey(today))} is month to date.`
       : 'No paid invoices in this range.',
+    recentPayments,
     attention: [
       {
         key: 'unpaid',

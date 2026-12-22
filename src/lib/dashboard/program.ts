@@ -33,6 +33,26 @@ export function invoiceLineText(lineItems: string): string {
   }
 }
 
+/** One-line summary of Invoice.lineItems descriptions. Null when none are filled. */
+export function invoicePaidFor(lineItems: string, max = 72): string | null {
+  let descriptions: string[] = []
+  try {
+    const parsed = JSON.parse(lineItems) as Array<{ description?: string; name?: string }>
+    if (Array.isArray(parsed)) {
+      descriptions = parsed
+        .map(item => (item.description || item.name || '').replace(/\s+/g, ' ').trim())
+        .filter(Boolean)
+    }
+  } catch {
+    const plain = lineItems.replace(/\s+/g, ' ').trim()
+    if (plain && plain !== '[]') descriptions = [plain]
+  }
+  if (descriptions.length === 0) return null
+  const text = descriptions.join(' · ')
+  if (text.length <= max) return text
+  return `${text.slice(0, max - 1).trimEnd()}…`
+}
+
 export interface ProgramSignals {
   truckPhones: Set<string>
   carPhones: Set<string>
@@ -56,6 +76,17 @@ export function paymentBucket(method: string | null | undefined): 'card' | 'cash
     return 'etransfer'
   }
   return 'other'
+}
+
+/** Label from the invoice paymentMethod field. Unknown stays blank for the UI to show as —. */
+export function paymentMethodLabel(method: string | null | undefined, cloverPaid = false): string | null {
+  const value = (method || '').trim()
+  if (!value && !cloverPaid) return null
+  const bucket = paymentBucket(value || (cloverPaid ? 'card' : ''))
+  if (bucket === 'card') return 'Card / Clover'
+  if (bucket === 'cash') return 'Cash'
+  if (bucket === 'etransfer') return 'E-transfer'
+  return value || null
 }
 
 const PAID_REGISTRATION = new Set(['captured', 'paid'])
