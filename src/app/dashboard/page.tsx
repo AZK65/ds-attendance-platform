@@ -8,9 +8,10 @@ import {
   ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from 'recharts'
 import {
-  Award, Barcode, CalendarDays, ChevronDown, ChevronRight, CreditCard, Download,
-  MessageCircle, Receipt, TrendingDown, TrendingUp, Truck, Upload, UserPlus, Users, Wallet,
+  Award, Banknote, Barcode, CalendarDays, ChevronDown, ChevronRight, CreditCard, Download,
+  ArrowLeftRight, MessageCircle, Receipt, TrendingDown, TrendingUp, Truck, Upload, UserPlus, Users, Wallet,
 } from 'lucide-react'
+import { DASH_CAR, DASH_CAR_SOFT, DASH_TRUCK, DASH_TRUCK_SOFT, programColor, programSoft } from '@/lib/dashboard/colors'
 import './dashboard.css'
 
 type Tab = 'overview' | 'money' | 'students' | 'expenses'
@@ -170,9 +171,19 @@ type OverviewData = {
   kpis: { revenue: number; revenueChange: number | null; profit: number; profitChange: number | null; expensesRecorded: boolean; activeStudents: number; activeChange: number; newStudents: number; newChange: number; compareLabel: string }
   revenueByMonth: Array<{ month: string; label: string; revenue: number }>
   chartNote: string
-  recentPayments: Array<{ id: string; name: string; program: string; paidFor: string | null; method: string | null; amount: number; date: string }>
+  recentPayments: Array<{ id: string; name: string; initials: string; program: string; paidFor: string; method: string | null; amount: number; date: string }>
+  today: string
   attention: AttentionRow[]
-  week: { label: string; classes: { total: number; truck: number; car: number }; road: { total: number; truck: number; car: number }; theory: { total: number; truck: number; car: number } }
+  week: {
+    label: string
+    classes: { total: number; truck: number; car: number }
+    road: { total: number; truck: number; car: number }
+    theory: { total: number; truck: number; car: number }
+    days: Array<{ date: string; label: string; truck: number; car: number; total: number; isToday: boolean; isPast: boolean }>
+    upNext: { heading: string; leftLabel: string; events: Array<{ id: string; time: string; type: string; name: string; program: string; next: boolean }> }
+    newRegistrations: number
+    collected: { total: number; count: number }
+  }
 }
 type MoneyMonth = { month: string; card: number; cash: number; etransfer: number; revenue: number; expenses: number; profit: number; margin: number | null }
 type MoneyData = { range: { label: string }; note: string; expensesFromStatements: boolean; months: MoneyMonth[]; totals: { revenue: number; expenses: number; profit: number; card: number; cash: number; etransfer: number; margin: number | null; cardShare: number | null } }
@@ -244,37 +255,9 @@ function OverviewTab({ data, error, loading, onViewMoney }: { data: OverviewData
             <div className="dash-card-d" style={{ marginTop: 10 }}>{data.chartNote}</div>
           </div>
         </div>
-        <div className="dash-card">
-          <div className="dash-card-h">
-            <div><div className="dash-card-t">Recent payments</div><div className="dash-card-d">Paid invoices · includes GST/QST · newest first</div></div>
-            <button className="dash-btn sm" type="button" onClick={onViewMoney}>View all</button>
-          </div>
-          <div className="dash-card-b dash-scroll">
-            {data.recentPayments.length === 0 ? <p className="dash-sub">No paid invoices in this range.</p> : (
-              <table>
-                <thead><tr><th>Student</th><th>For</th><th>Method</th><th className="num">Amount</th><th className="num">Date</th></tr></thead>
-                <tbody>
-                  {data.recentPayments.map(row => (
-                    <tr key={row.id}>
-                      <td>
-                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
-                          <i className="dash-dot" style={{ background: row.program === 'class1' ? '#7E57C2' : row.program === 'class5' ? '#66BB6A' : '#d4d4d4' }} />
-                          {row.name}
-                        </span>
-                      </td>
-                      <td style={{ maxWidth: 220, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={row.paidFor || undefined}>{row.paidFor || '—'}</td>
-                      <td>{row.method || '—'}</td>
-                      <td className="num">{money(row.amount)}</td>
-                      <td className="num" style={{ whiteSpace: 'nowrap', color: '#666' }}>{row.date}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-          </div>
+        <RecentPayments rows={data.recentPayments} today={data.today} onViewMoney={onViewMoney} />
         </div>
-        </div>
-        <div>
+        <div className="dash-side">
           <div className="dash-card">
             <div className="dash-card-h">
               <div><div className="dash-card-t">Needs attention</div><div className="dash-card-d">Lists to act on</div></div>
@@ -295,18 +278,7 @@ function OverviewTab({ data, error, loading, onViewMoney }: { data: OverviewData
               </ul>
             </div>
           </div>
-          <div className="dash-card" style={{ marginTop: 16 }}>
-            <div className="dash-card-h">
-              <div><div className="dash-card-t">This week</div><div className="dash-card-d">{data.week.label}</div></div>
-            </div>
-            <div className="dash-card-b">
-              <div className="dash-week">
-                <WeekStat label="Classes" total={data.week.classes.total} truck={data.week.classes.truck} car={data.week.classes.car} truckLabel="truck" carLabel="car" />
-                <WeekStat label="Road tests" total={data.week.road.total} truck={data.week.road.truck} car={data.week.road.car} truckLabel="truck" carLabel="car" />
-                <WeekStat label="Theory sessions" total={data.week.theory.total} truck={data.week.theory.truck} car={data.week.theory.car} truckLabel="Class 1" carLabel="Class 5" />
-              </div>
-            </div>
-          </div>
+          <ThisWeekCard week={data.week} />
         </div>
       </div>
       {selected && (
@@ -337,14 +309,144 @@ function OverviewTab({ data, error, loading, onViewMoney }: { data: OverviewData
   )
 }
 
-function WeekStat({ label, total, truck, car, truckLabel, carLabel }: { label: string; total: number; truck: number; car: number; truckLabel: string; carLabel: string }) {
+function dayHeading(date: string, today: string): string {
+  const label = `${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][Number(date.slice(5, 7)) - 1]} ${Number(date.slice(8, 10))}`
+  if (date === today) return `Today · ${label}`
+  const yesterday = new Date(`${today}T12:00:00Z`)
+  yesterday.setUTCDate(yesterday.getUTCDate() - 1)
+  if (date === yesterday.toISOString().slice(0, 10)) return `Yesterday · ${label}`
+  return label
+}
+
+function MethodPill({ method }: { method: string | null }) {
+  if (!method) return <span className="pay-pill">—</span>
+  const Icon = method === 'Cash' ? Banknote : method === 'E-transfer' ? ArrowLeftRight : CreditCard
+  const tone = method === 'Cash' ? 'cash' : method === 'E-transfer' ? 'etransfer' : 'card'
+  return <span className={`pay-pill ${tone}`}><Icon size={11} />{method}</span>
+}
+
+function RecentPayments({ rows, today, onViewMoney }: { rows: OverviewData['recentPayments']; today: string; onViewMoney: () => void }) {
+  const groups: Array<{ date: string; rows: OverviewData['recentPayments'] }> = []
+  for (const row of rows) {
+    const last = groups[groups.length - 1]
+    if (last && last.date === row.date) last.rows.push(row)
+    else groups.push({ date: row.date, rows: [row] })
+  }
   return (
-    <div>
-      <div className="wk-n">{total}</div>
-      <div className="wk-l">{label}</div>
-      <div className="wk-s">
-        <span><i className="dash-dot" style={{ background: '#7E57C2' }} />{truck} {truckLabel}</span>
-        <span><i className="dash-dot" style={{ background: '#66BB6A' }} />{car} {carLabel}</span>
+    <div className="dash-card">
+      <div className="dash-card-h">
+        <div><div className="dash-card-t">Recent payments</div><div className="dash-card-d">Paid invoices · includes GST/QST · newest first</div></div>
+        <button className="dash-btn sm" type="button" onClick={onViewMoney}>View all →</button>
+      </div>
+      <div className="dash-card-b">
+        {rows.length === 0 ? <p className="dash-sub">No paid invoices in this range.</p> : groups.map(group => {
+          const total = group.rows.reduce((sum, row) => sum + row.amount, 0)
+          return (
+            <div key={group.date} className="pay-day">
+              <div className="pay-day-h">
+                <span>{dayHeading(group.date, today)}</span>
+                <span>{money(total)} · {group.rows.length} {group.rows.length === 1 ? 'payment' : 'payments'}</span>
+              </div>
+              {group.rows.map(row => (
+                <div key={row.id} className="pay-row">
+                  <span className="pay-avatar" style={{ background: programSoft(row.program), color: programColor(row.program) }}>{row.initials}</span>
+                  <span className="pay-who">
+                    <b>{row.name}</b>
+                    <small title={row.paidFor}>{row.paidFor}</small>
+                  </span>
+                  <span className="pay-amt">
+                    <b>{money(row.amount)}</b>
+                    <MethodPill method={row.method} />
+                  </span>
+                </div>
+              ))}
+            </div>
+          )
+        })}
+      </div>
+      <div className="pay-foot">
+        <span>Showing the {rows.length} most recent payment{rows.length === 1 ? '' : 's'}</span>
+        <button className="dash-btn sm" type="button" onClick={onViewMoney}>Open Money →</button>
+      </div>
+    </div>
+  )
+}
+
+function ThisWeekCard({ week }: { week: OverviewData['week'] }) {
+  const max = Math.max(1, ...week.days.map(day => day.total))
+  return (
+    <div className="dash-card dash-week-card">
+      <div className="dash-card-h">
+        <div><div className="dash-card-t">This week</div><div className="dash-card-d">{week.label}</div></div>
+        <Link className="dash-btn sm" href="/scheduling">Open calendar →</Link>
+      </div>
+      <div className="dash-card-b week-body">
+        <div className="week-stats">
+          <div>
+            <div className="wk-n">{week.classes.total}</div>
+            <div className="wk-l">Classes</div>
+            <div className="wk-s">
+              <span><i className="dash-dot" style={{ background: DASH_TRUCK }} />{week.classes.truck} truck</span>
+              <span><i className="dash-dot" style={{ background: DASH_CAR }} />{week.classes.car} car</span>
+            </div>
+          </div>
+          <div>
+            <div className="wk-n">{week.road.total}</div>
+            <div className="wk-l">Road tests</div>
+            <div className="wk-s">
+              {week.road.total === 0 ? <span>None booked</span> : (
+                <>
+                  <span><i className="dash-dot" style={{ background: DASH_TRUCK }} />{week.road.truck} truck</span>
+                  <span><i className="dash-dot" style={{ background: DASH_CAR }} />{week.road.car} car</span>
+                </>
+              )}
+            </div>
+          </div>
+          <div>
+            <div className="wk-n">{week.theory.total}</div>
+            <div className="wk-l">Theory sessions</div>
+            <div className="wk-s">
+              <span><i className="dash-dot" style={{ background: DASH_TRUCK }} />{week.theory.truck} Class 1</span>
+              <span><i className="dash-dot" style={{ background: DASH_CAR }} />{week.theory.car} Class 5</span>
+            </div>
+          </div>
+        </div>
+        <div>
+          <div className="week-h"><span>Classes per day</span><span className="dash-legend"><span><i className="dash-dot" style={{ background: DASH_TRUCK }} />Truck</span><span><i className="dash-dot" style={{ background: DASH_CAR }} />Car</span></span></div>
+          <div className="day-chart">
+            {week.days.map(day => (
+              <div key={day.date} className={`day-col${day.isToday ? ' today' : ''}${day.isPast ? ' past' : ''}`}>
+                <div className="day-count">{day.total === 0 ? '–' : day.total}</div>
+                <div className="day-track">
+                  {day.total > 0 && (
+                    <div className="day-stack" style={{ height: `${Math.max(12, (day.total / max) * 72)}px` }}>
+                      <i style={{ flex: day.car || 0, background: DASH_CAR }} />
+                      <i style={{ flex: day.truck || 0, background: DASH_TRUCK }} />
+                    </div>
+                  )}
+                </div>
+                <div className="day-name">{day.label}</div>
+              </div>
+            ))}
+          </div>
+        </div>
+        <div>
+          <div className="week-h"><span>{week.upNext.heading}</span><span>{week.upNext.leftLabel}</span></div>
+          {week.upNext.events.length === 0 ? <p className="dash-sub">Nothing else scheduled this week.</p> : week.upNext.events.map(event => (
+            <div key={event.id} className="up-row">
+              <span className="up-time">{event.time}</span>
+              <span className="up-main">
+                <b>{event.type}</b>
+                {event.name ? <small><i className="dash-dot" style={{ background: programColor(event.program) }} />{event.name}</small> : null}
+              </span>
+              {event.next ? <span className="next-pill">Next</span> : null}
+            </div>
+          ))}
+        </div>
+        <div className="week-foot">
+          <div><span>New registrations</span><b>{week.newRegistrations}</b></div>
+          <div><span>Collected</span><b>{money(week.collected.total)} · {week.collected.count} payment{week.collected.count === 1 ? '' : 's'}</b></div>
+        </div>
       </div>
     </div>
   )
@@ -486,7 +588,7 @@ function StudentsTab({ data, error, loading }: { data: StudentsData | undefined;
       <div className="dash-card">
         <div className="dash-card-h">
           <div><div className="dash-card-t">New students per month</div><div className="dash-card-d">{data.rosterAvailable ? 'By roster creation date, split by program' : 'By first school record, split by program'}</div></div>
-          <div className="dash-legend"><span><i className="dash-dot" style={{ background: '#66BB6A' }} />Class 5 · car</span><span><i className="dash-dot" style={{ background: '#7E57C2' }} />Class 1 · truck</span><span><i className="dash-sw" style={{ background: '#d4d4d4' }} />Unknown</span></div>
+          <div className="dash-legend"><span><i className="dash-dot" style={{ background: DASH_CAR }} />Class 5 · car</span><span><i className="dash-dot" style={{ background: DASH_TRUCK }} />Class 1 · truck</span><span><i className="dash-sw" style={{ background: '#d4d4d4' }} />Unknown</span></div>
         </div>
         <div className="dash-card-b" style={{ height: 270 }}>
           <ResponsiveContainer>
@@ -495,8 +597,8 @@ function StudentsTab({ data, error, loading }: { data: StudentsData | undefined;
               <XAxis dataKey="label" tickLine={false} axisLine={false} />
               <YAxis tickLine={false} axisLine={false} allowDecimals={false} />
               <Tooltip />
-              <Bar dataKey="class5" stackId="new" fill="#66BB6A" maxBarSize={44} isAnimationActive={false} />
-              <Bar dataKey="class1" stackId="new" fill="#7E57C2" maxBarSize={44} isAnimationActive={false} />
+              <Bar dataKey="class5" stackId="new" fill={DASH_CAR} maxBarSize={44} isAnimationActive={false} />
+              <Bar dataKey="class1" stackId="new" fill={DASH_TRUCK} maxBarSize={44} isAnimationActive={false} />
               <Bar dataKey="unknown" stackId="new" fill="#d4d4d4" radius={[6, 6, 0, 0]} maxBarSize={44} isAnimationActive={false} />
             </BarChart>
           </ResponsiveContainer>
@@ -504,25 +606,25 @@ function StudentsTab({ data, error, loading }: { data: StudentsData | undefined;
       </div>
       <div className="dash-half" style={{ marginTop: 16 }}>
         <div className="dash-card">
-          <div className="dash-card-h"><div><div className="dash-card-t"><span className="dash-dot" style={{ background: '#7E57C2', marginRight: 8 }} />Class 1 · truck progress</div><div className="dash-card-d">{data.truck.enrolled} students enrolled in this range, current stage</div></div></div>
+          <div className="dash-card-h"><div><div className="dash-card-t"><span className="dash-dot" style={{ background: DASH_TRUCK, marginRight: 8 }} />Class 1 · truck progress</div><div className="dash-card-d">{data.truck.enrolled} students enrolled in this range, current stage</div></div></div>
           <div className="dash-card-b">
-            <Stage label="Registered" count={data.truck.stages.registered} total={data.truck.enrolled} color="#7E57C2" />
-            <Stage label="Theory" count={data.truck.stages.theory} total={data.truck.enrolled} color="#7E57C2" />
-            <Stage label="Practical" hint="out of 25 classes" count={data.truck.stages.practical} total={data.truck.enrolled} color="#7E57C2" />
-            <div className="dash-stage avgrow"><div className="lbl">Avg. classes done</div><div className="dash-bar" style={{ height: 6 }}><i style={{ width: `${Math.min(100, (data.truck.avgPractical / 25) * 100)}%`, background: '#D9CEF0' }} /></div><div className="val"><b>{data.truck.avgPractical}</b><span>/ 25</span></div></div>
-            <Stage label="Road test" count={data.truck.stages.road} total={data.truck.enrolled} color="#7E57C2" />
-            <Stage label="Finished" count={data.truck.stages.finished} total={data.truck.enrolled} color="#7E57C2" />
+            <Stage label="Registered" count={data.truck.stages.registered} total={data.truck.enrolled} color={DASH_TRUCK} />
+            <Stage label="Theory" count={data.truck.stages.theory} total={data.truck.enrolled} color={DASH_TRUCK} />
+            <Stage label="Practical" hint="out of 25 classes" count={data.truck.stages.practical} total={data.truck.enrolled} color={DASH_TRUCK} />
+            <div className="dash-stage avgrow"><div className="lbl">Avg. classes done</div><div className="dash-bar" style={{ height: 6 }}><i style={{ width: `${Math.min(100, (data.truck.avgPractical / 25) * 100)}%`, background: DASH_TRUCK_SOFT }} /></div><div className="val"><b>{data.truck.avgPractical}</b><span>/ 25</span></div></div>
+            <Stage label="Road test" count={data.truck.stages.road} total={data.truck.enrolled} color={DASH_TRUCK} />
+            <Stage label="Finished" count={data.truck.stages.finished} total={data.truck.enrolled} color={DASH_TRUCK} />
           </div>
         </div>
         <div className="dash-card">
-          <div className="dash-card-h"><div><div className="dash-card-t"><span className="dash-dot" style={{ background: '#66BB6A', marginRight: 8 }} />Class 5 · car progress</div><div className="dash-card-d">{data.car.enrolled} students enrolled in this range, current stage</div></div><span className="dash-tag">Approximate</span></div>
+          <div className="dash-card-h"><div><div className="dash-card-t"><span className="dash-dot" style={{ background: DASH_CAR, marginRight: 8 }} />Class 5 · car progress</div><div className="dash-card-d">{data.car.enrolled} students enrolled in this range, current stage</div></div><span className="dash-tag">Approximate</span></div>
           <div className="dash-card-b">
-            <Stage label="Registered" count={data.car.stages.registered} total={data.car.enrolled} color="#66BB6A" />
-            <Stage label="Theory" count={data.car.stages.theory} total={data.car.enrolled} color="#66BB6A" />
-            <Stage label="Phase 1 certificate" count={data.car.stages.phase1} total={data.car.enrolled} color="#66BB6A" />
-            <Stage label="In-car" hint="out of 15 sessions" count={data.car.stages.incar} total={data.car.enrolled} color="#66BB6A" />
-            <div className="dash-stage avgrow"><div className="lbl">Avg. sessions done</div><div className="dash-bar" style={{ height: 6 }}><i style={{ width: `${Math.min(100, (data.car.avgSessions / 15) * 100)}%`, background: '#CDE8CE' }} /></div><div className="val"><b>{data.car.avgSessions}</b><span>/ 15</span></div></div>
-            <Stage label="Full certificate" count={data.car.stages.full} total={data.car.enrolled} color="#66BB6A" />
+            <Stage label="Registered" count={data.car.stages.registered} total={data.car.enrolled} color={DASH_CAR} />
+            <Stage label="Theory" count={data.car.stages.theory} total={data.car.enrolled} color={DASH_CAR} />
+            <Stage label="Phase 1 certificate" count={data.car.stages.phase1} total={data.car.enrolled} color={DASH_CAR} />
+            <Stage label="In-car" hint="out of 15 sessions" count={data.car.stages.incar} total={data.car.enrolled} color={DASH_CAR} />
+            <div className="dash-stage avgrow"><div className="lbl">Avg. sessions done</div><div className="dash-bar" style={{ height: 6 }}><i style={{ width: `${Math.min(100, (data.car.avgSessions / 15) * 100)}%`, background: DASH_CAR_SOFT }} /></div><div className="val"><b>{data.car.avgSessions}</b><span>/ 15</span></div></div>
+            <Stage label="Full certificate" count={data.car.stages.full} total={data.car.enrolled} color={DASH_CAR} />
           </div>
         </div>
       </div>
@@ -536,7 +638,7 @@ function StudentsTab({ data, error, loading }: { data: StudentsData | undefined;
               {data.stuck.slice(0, stuckShown).map(row => (
                 <tr key={row.id}>
                   <td><b style={{ fontWeight: 500 }}>{row.name}</b></td>
-                  <td><span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}><i className="dash-dot" style={{ background: row.program === 'class1' ? '#7E57C2' : '#66BB6A' }} />{row.program === 'class1' ? 'Class 1' : row.program === 'class5' ? 'Class 5' : 'Unknown'}</span></td>
+                  <td><span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}><i className="dash-dot" style={{ background: programColor(row.program) }} />{row.program === 'class1' ? 'Class 1' : row.program === 'class5' ? 'Class 5' : 'Unknown'}</span></td>
                   <td>{row.stage}</td>
                   <td>{row.inactiveDays} days</td>
                   <td style={{ color: '#666' }}>{row.reason}</td>

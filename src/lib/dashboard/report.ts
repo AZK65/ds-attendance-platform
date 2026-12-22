@@ -16,7 +16,7 @@ import {
 } from '@/lib/dashboard/dates'
 import { buildMoneyMonths, loadPaidInvoices, sumMoney } from '@/lib/dashboard/money'
 import { buildPeople, loadProgramSignals, type DashboardPerson } from '@/lib/dashboard/people'
-import { classifyPhone, invoiceLineText, invoicePaidFor, paymentMethodLabel, programMatches, registrationPaymentOpen, type ProgramFilter } from '@/lib/dashboard/program'
+import { classifyPhone, cleanPaidFor, invoiceLineText, invoicePaidFor, nameInitials, paymentMethodLabel, programMatches, registrationPaymentOpen, titleCaseName, type ProgramFilter } from '@/lib/dashboard/program'
 import { enrolledInLastYear } from '@/lib/dashboard/recent'
 import {
   buildCarProgress,
@@ -31,6 +31,7 @@ import {
   isCarRoadTest,
   loadDashboardEvents,
   phonesInText,
+  sessionNumberFromTitle,
   type DashboardEvent,
 } from '@/lib/dashboard/calendar'
 import { isTheoryClass, isTruckClass } from '@/lib/car-class-gap'
@@ -204,10 +205,11 @@ export async function buildOverview(range: DateRange, program: ProgramFilter, no
     .slice(0, 10)
     .map(row => ({
       id: row.invoice.id,
-      name: row.invoice.studentName || 'Customer',
+      name: titleCaseName(row.invoice.studentName || 'Customer'),
+      initials: nameInitials(row.invoice.studentName || 'Customer'),
       program: row.programName,
       method: paymentMethodLabel(row.invoice.paymentMethod, row.invoice.cloverPaid),
-      paidFor: invoicePaidFor(row.invoice.lineItems),
+      paidFor: cleanPaidFor(invoicePaidFor(row.invoice.lineItems), row.programName),
       amount: Math.round(row.invoice.total * 100) / 100,
       date: row.invoice.invoiceDate.slice(0, 10),
     }))
@@ -232,6 +234,7 @@ export async function buildOverview(range: DateRange, program: ProgramFilter, no
       ? `Invoices start in ${monthLabel(firstInvoice.month, true)}. ${monthLabel(monthKey(today))} is month to date.`
       : 'No paid invoices in this range.',
     recentPayments,
+    today,
     attention: [
       {
         key: 'unpaid',
@@ -291,11 +294,165 @@ export async function buildOverview(range: DateRange, program: ProgramFilter, no
         })),
       },
     ],
-    week: {
-      label: formatDayRange(week.start, week.end),
-      ...weekCounts,
-    },
+    week: buildWeekCard({
+      events: data.events,
+      week,
+      today,
+      now,
+      program,
+      counts: weekCounts,
+      registrations: data.signals.registrations,
+      invoices: paid,
+      signals: data.signals,
+    }),
     rosterAvailable: data.rosterAvailable,
+  }
+}
+
+function clockLabel(start: string): string {
+  const match = start.match(/T(\d{2}):(\d{2})/)
+  if (!match) return ''
+  let hour = Number(match[1])
+  const suffix = hour >= 12 ? 'PM' : 'AM'
+  hour = hour % 12 || 12
+  return `${hour}:${match[2]} ${suffix}`
+}
+
+function eventStudentName(event: DashboardEvent): string {
+  const named = event.notes.match(/Student:\s*([^\n]+)/i)?.[1]?.trim()
+  if (named) return titleCaseName(named)
+  const tail = event.title.split(/\s+-\s+/)[1]?.trim()
+  return tail ? titleCaseName(tail) : ''
+}
+
+function eventTypeLabel(event: DashboardEvent, kind: 'class' | 'road' | 'theory', program: 'class1' | 'class5'): string {
+  const truckClass = event.title.match(/Truck Class\s+(\d+)/i)
+  if (truckClass) return `Truck class ${truckClass[1]}`
+  const session = sessionNumberFromTitle(event.title, event.notes)
+  if (session) return `Car · Session ${session}`
+  if (kind === 'road') return program === 'class1' ? 'Truck road test' : 'Car road test'
+  if (kind === 'theory') return program === 'class1' ? 'Class 1 theory' : 'Class 5 · Module'
+  return event.title
+}
+
+function torontoStamp(now: Date): string {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Toronto',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(now)
+  const get = (type: Intl.DateTimeFormatPartTypes) => parts.find(part => part.type === type)?.value || ''
+  return `${get('year')}-${get('month')}-${get('day')}T${get('hour')}:${get('minute')}`
+}
+
+function buildWeekCard(input: {
+  events: DashboardEvent[]
+  week: { start: string; end: string }
+  today: string
+  now: Date
+  program: ProgramFilter
+  counts: {
+    classes: { total: number; truck: number; car: number }
+    road: { total: number; truck: number; car: number }
+    theory: { total: number; truck: number; car: number }
+  }
+  registrations: Array<{ vehicleType: string; createdAt: Date }>
+  invoices: Array<{ invoiceDate: string; total: number; studentPhone: string | null; lineItems: string }>
+  signals: { truckPhones: Set<string>; carPhones: Set<string> }
+}) {
+  const days = []
+  for (let offset = 0; offset < 7; offset++) {
+    const date = new Date(`${input.week.start}T12:00:00Z`)
+    date.setUTCDate(date.getUTCDate() + offset)
+    const key = date.toISOString().slice(0, 10)
+    days.push({
+      date: key,
+      label: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'][offset],
+      truck: 0,
+      car: 0,
+      total: 0,
+      isToday: key === input.today,
+      isPast: key < input.today,
+    })
+  }
+  const byDay = new Map(days.map(day => [day.date, day]))
+  const upcoming: Array<{ id: string; start: string; day: string; time: string; type: string; name: string; program: 'class1' | 'class5' }> = []
+
+  for (const event of input.events) {
+    const day = eventDay(event.start)
+    if (day < input.week.start || day > input.week.end) continue
+    const classified = classifyWeekEvent(event)
+    if (!classified) continue
+    if (input.program === 'class1' && classified.program !== 'class1') continue
+    if (input.program === 'class5' && classified.program !== 'class5') continue
+    if (classified.kind === 'class') {
+      const bucket = byDay.get(day)
+      if (bucket) {
+        bucket.total += 1
+        if (classified.program === 'class1') bucket.truck += 1
+        else bucket.car += 1
+      }
+    }
+    const stamp = event.start.slice(0, 16)
+    if (stamp >= torontoStamp(input.now)) {
+      upcoming.push({
+        id: event.id,
+        start: event.start,
+        day,
+        time: clockLabel(event.start),
+        type: eventTypeLabel(event, classified.kind, classified.program),
+        name: eventStudentName(event),
+        program: classified.program,
+      })
+    }
+  }
+  upcoming.sort((a, b) => a.start.localeCompare(b.start))
+  const todayLeft = upcoming.filter(event => event.day === input.today)
+  const nextDay = upcoming.find(event => event.day > input.today)?.day
+  const chosen = todayLeft.length > 0 ? todayLeft : upcoming.filter(event => event.day === nextDay)
+  const heading = todayLeft.length > 0
+    ? 'Up next · today'
+    : nextDay
+      ? `Up next · ${monthLabel(nextDay.slice(0, 7))} ${Number(nextDay.slice(8, 10))}`
+      : 'Up next'
+  const leftLabel = todayLeft.length > 0
+    ? `${todayLeft.length} left today`
+    : chosen.length > 0
+      ? `${chosen.length} scheduled`
+      : ''
+
+  const newRegistrations = input.registrations.filter(registration => {
+    const day = registration.createdAt.toISOString().slice(0, 10)
+    if (day < input.week.start || day > input.week.end) return false
+    const vehicle = registration.vehicleType === 'truck' ? 'class1' : 'class5'
+    return programMatches(vehicle, input.program)
+  }).length
+
+  let collectedTotal = 0
+  let collectedCount = 0
+  for (const invoice of input.invoices) {
+    if (!inRange(invoice.invoiceDate, input.week.start, input.week.end)) continue
+    const programName = classifyPhone(invoice.studentPhone, input.signals, invoiceLineText(invoice.lineItems))
+    if (!programMatches(programName, input.program)) continue
+    collectedTotal += invoice.total
+    collectedCount += 1
+  }
+
+  return {
+    label: formatDayRange(input.week.start, input.week.end),
+    ...input.counts,
+    days,
+    upNext: {
+      heading,
+      leftLabel,
+      events: chosen.slice(0, 4).map((event, index) => ({ ...event, next: index === 0 })),
+    },
+    newRegistrations,
+    collected: { total: Math.round(collectedTotal * 100) / 100, count: collectedCount },
   }
 }
 

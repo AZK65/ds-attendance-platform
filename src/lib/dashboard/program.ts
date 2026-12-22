@@ -53,6 +53,69 @@ export function invoicePaidFor(lineItems: string, max = 72): string | null {
   return `${text.slice(0, max - 1).trimEnd()}…`
 }
 
+function ordinal(n: number): string {
+  const teen = n % 100
+  if (teen >= 11 && teen <= 13) return `${n}th`
+  if (n % 10 === 1) return `${n}st`
+  if (n % 10 === 2) return `${n}nd`
+  if (n % 10 === 3) return `${n}rd`
+  return `${n}th`
+}
+
+function paymentNumber(text: string): number | null {
+  const hash = text.match(/#\s*(\d+)\s*payment/i) || text.match(/\b(\d+)(?:st|nd|rd|th)\s+payment/i)
+  if (hash) return Number(hash[1])
+  if (/\bfirst payment\b/i.test(text)) return 1
+  if (/\bsecond payment\b/i.test(text)) return 2
+  if (/\bthird payment\b/i.test(text)) return 3
+  return null
+}
+
+/** Short label for a recent-payment row. Empty or N/A falls back to the program. */
+export function cleanPaidFor(raw: string | null | undefined, program: Program): string {
+  const text = (raw || '').replace(/\s+/g, ' ').trim()
+  if (!text || /^n\/?a$/i.test(text)) {
+    if (program === 'class1') return 'Truck course · payment'
+    if (program === 'class5') return 'Car course · payment'
+    return 'Payment'
+  }
+  if (/^car$/i.test(text)) return 'Car course · payment'
+  if (/^truck$/i.test(text)) return 'Truck course · payment'
+
+  const parts: string[] = []
+  if (/class\s*5\s*\(\s*car\s*\)/i.test(text)) parts.push('Class 5 (car)')
+  else if (/class\s*1\s*\(\s*truck\s*\)/i.test(text)) parts.push('Class 1 (truck)')
+  else if (/\b(new\s+)?car\b.*\bcourse\b/i.test(text) || /\bcar complete course\b/i.test(text)) parts.push('Car course')
+  else if (/\btruck\b.*\bcourse\b/i.test(text)) parts.push('Truck course')
+
+  const pay = paymentNumber(text)
+  if (pay) parts.push(`${ordinal(pay)} payment`)
+
+  if (/learner'?s?\s+certificate\s+pickup/i.test(text)) parts.push("Learner's certificate pickup")
+  else if (/initial registration fee/i.test(text)) parts.push('Initial registration fee')
+  else if (/\bregistration\b/i.test(text) && !/initial registration fee/i.test(text)) parts.push('Registration')
+
+  if (parts.length >= 2 || (parts.length === 1 && /^(CAR|TRUCK)$/i.test(text))) return parts.join(' · ')
+  if (parts.length === 1 && pay == null && !/registration|certificate|course/i.test(text)) return text
+  if (parts.length > 0) return parts.join(' · ')
+  return text
+}
+
+export function titleCaseName(name: string): string {
+  const trimmed = name.replace(/\s+/g, ' ').trim()
+  if (!trimmed) return 'Customer'
+  const letters = trimmed.replace(/[^A-Za-zÀ-ÿ]/g, '')
+  if (!letters || letters !== letters.toUpperCase()) return trimmed
+  return trimmed.toLowerCase().replace(/(^|[\s'-])(\S)/g, (_, lead: string, char: string) => lead + char.toUpperCase())
+}
+
+export function nameInitials(name: string): string {
+  const parts = titleCaseName(name).split(' ').filter(Boolean)
+  const first = parts[0]?.[0] || 'C'
+  const last = parts.length > 1 ? parts[parts.length - 1][0] : ''
+  return `${first}${last}`.toUpperCase()
+}
+
 export interface ProgramSignals {
   truckPhones: Set<string>
   carPhones: Set<string>
@@ -83,7 +146,7 @@ export function paymentMethodLabel(method: string | null | undefined, cloverPaid
   const value = (method || '').trim()
   if (!value && !cloverPaid) return null
   const bucket = paymentBucket(value || (cloverPaid ? 'card' : ''))
-  if (bucket === 'card') return 'Card / Clover'
+  if (bucket === 'card') return 'Card'
   if (bucket === 'cash') return 'Cash'
   if (bucket === 'etransfer') return 'E-transfer'
   return value || null
