@@ -1449,3 +1449,75 @@ model AgentPendingAction {
 
   @@index([chatId, createdAt])
 }
+
+// Owner dashboard expenses. New tables only — startup runs
+// `prisma db push --accept-data-loss`, so nothing here renames or drops
+// an existing column. Revenue stays on invoices. Clover payout deposits
+// and transfers are stored, then left out of both revenue and expenses.
+
+model ExpenseCategory {
+  id        String   @id @default(cuid())
+  slug      String   @unique
+  name      String
+  // expense | excluded
+  kind      String   @default("expense")
+  sortOrder Int      @default(0)
+  builtIn   Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  transactions BankTransaction[]
+  rules        MerchantCategoryRule[]
+}
+
+model StatementUpload {
+  id              String   @id @default(cuid())
+  accountName     String
+  fileName        String
+  fileFingerprint String
+  mimeType        String   @default("text/csv")
+  periodStart     String?
+  periodEnd       String?
+  rowCount        Int      @default(0)
+  uploadedAt      DateTime @default(now())
+  uploadedBy      String?
+  transactions    BankTransaction[]
+
+  @@index([fileFingerprint])
+  @@index([uploadedAt])
+}
+
+model BankTransaction {
+  id             String   @id @default(cuid())
+  uploadId       String
+  accountName    String
+  // America/Toronto calendar day, YYYY-MM-DD.
+  postedOn       String
+  description    String
+  merchantKey    String
+  // Signed cents. Negative is money leaving the account.
+  amountCents    Int
+  rowFingerprint String   @unique
+  categoryId     String?
+  // none | auto | manual
+  categorySource String   @default("none")
+  needsReview    Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  upload         StatementUpload  @relation(fields: [uploadId], references: [id], onDelete: Cascade)
+  category       ExpenseCategory? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+
+  @@index([postedOn])
+  @@index([categoryId])
+  @@index([needsReview])
+  @@index([merchantKey])
+  @@index([uploadId])
+}
+
+model MerchantCategoryRule {
+  id          String   @id @default(cuid())
+  merchantKey String   @unique
+  categoryId  String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  category    ExpenseCategory @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+}
