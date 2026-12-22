@@ -4,7 +4,7 @@ import { parseStatementCsv } from './csv'
 import { cleanMerchant, isCloverDeposit, rowFingerprint } from './merchant'
 import { resolveDateRange, weekBounds, percentChange, monthsBefore } from './dates'
 import { enrolledInLastYear } from './recent'
-import { paymentBucket, programFromInvoiceText, registrationPaymentOpen } from './program'
+import { invoicePaidFor, paymentBucket, paymentMethodLabel, programFromInvoiceText, registrationPaymentOpen } from './program'
 
 test('csv reads debit and credit columns', () => {
   const parsed = parseStatementCsv([
@@ -48,6 +48,21 @@ test('payment methods map onto the money chart', () => {
   assert.equal(paymentBucket('online'), 'card')
   assert.equal(paymentBucket('cash'), 'cash')
   assert.equal(paymentBucket('e-transfer'), 'etransfer')
+})
+
+test('paid-for text comes from invoice line descriptions', () => {
+  assert.equal(invoicePaidFor('[{"description":"Class 5 registration","quantity":1}]'), 'Class 5 registration')
+  assert.equal(invoicePaidFor('[{"description":"Road test"},{"description":"Extra lesson"}]'), 'Road test · Extra lesson')
+  assert.equal(invoicePaidFor('[]'), null)
+  assert.equal(invoicePaidFor('[{"description":""}]'), null)
+})
+
+test('recent payment labels follow the stored invoice method', () => {
+  assert.equal(paymentMethodLabel('card'), 'Card / Clover')
+  assert.equal(paymentMethodLabel('online'), 'Card / Clover')
+  assert.equal(paymentMethodLabel('cash'), 'Cash')
+  assert.equal(paymentMethodLabel(null), null)
+  assert.equal(paymentMethodLabel(null, true), 'Card / Clover')
 })
 
 test('invoice wording can name the program', () => {

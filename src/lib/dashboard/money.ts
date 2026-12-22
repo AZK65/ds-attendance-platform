@@ -37,9 +37,11 @@ export async function loadPaidInvoices() {
       invoiceDate: true,
       total: true,
       paymentMethod: true,
+      cloverPaid: true,
       studentPhone: true,
       studentName: true,
       lineItems: true,
+      createdAt: true,
     },
   })
 }
