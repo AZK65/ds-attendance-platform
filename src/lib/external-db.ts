@@ -446,3 +446,36 @@ export async function editStudentProfile<T>(id: number, operation: (
     throw error
   } finally { connection.release() }
 }
+
+export interface DashboardRosterStudent {
+  student_id: number
+  full_name: string
+  phone_number: string
+  creation_date: string | null
+}
+
+/** Roster rows for the owner dashboard. Read only. Other callers are unchanged. */
+export async function listRosterStudentsForDashboard(): Promise<DashboardRosterStudent[]> {
+  const db = await getPool()
+  const [rows] = await db.execute<mysql.RowDataPacket[]>(
+    `SELECT student_id, full_name, phone_number, creation_date
+     FROM student
+     ORDER BY student_id DESC
+     LIMIT 5000`,
+  )
+  return rows.map(row => {
+    const created = row.creation_date
+    let creation: string | null = null
+    if (created instanceof Date && !Number.isNaN(created.getTime())) {
+      creation = created.toISOString().slice(0, 10)
+    } else if (typeof created === 'string' && created.trim()) {
+      creation = created.slice(0, 10)
+    }
+    return {
+      student_id: Number(row.student_id),
+      full_name: String(row.full_name || ''),
+      phone_number: String(row.phone_number || ''),
+      creation_date: creation,
+    }
+  })
+}
