@@ -17,6 +17,7 @@ import {
 import { buildMoneyMonths, loadPaidInvoices, sumMoney } from '@/lib/dashboard/money'
 import { buildPeople, loadProgramSignals, type DashboardPerson } from '@/lib/dashboard/people'
 import { classifyPhone, cleanPaidFor, invoiceLineText, invoicePaidFor, nameInitials, paymentMethodLabel, programMatches, registrationPaymentOpen, titleCaseName, type ProgramFilter } from '@/lib/dashboard/program'
+import { studentNameFromEvent } from '@/lib/dashboard/names'
 import { enrolledInLastYear } from '@/lib/dashboard/recent'
 import {
   buildCarProgress,
@@ -319,10 +320,8 @@ function clockLabel(start: string): string {
 }
 
 function eventStudentName(event: DashboardEvent): string {
-  const named = event.notes.match(/Student:\s*([^\n]+)/i)?.[1]?.trim()
-  if (named) return titleCaseName(named)
-  const tail = event.title.split(/\s+-\s+/)[1]?.trim()
-  return tail ? titleCaseName(tail) : ''
+  const name = studentNameFromEvent(event.title, event.notes)
+  return name ? titleCaseName(name) : ''
 }
 
 function eventTypeLabel(event: DashboardEvent, kind: 'class' | 'road' | 'theory', program: 'class1' | 'class5'): string {

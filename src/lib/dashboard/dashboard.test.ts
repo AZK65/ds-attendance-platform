@@ -4,7 +4,8 @@ import { parseStatementCsv } from './csv'
 import { cleanMerchant, isCloverDeposit, rowFingerprint } from './merchant'
 import { resolveDateRange, weekBounds, percentChange, monthsBefore } from './dates'
 import { enrolledInLastYear } from './recent'
-import { cleanPaidFor, invoicePaidFor, paymentBucket, paymentMethodLabel, programFromInvoiceText, registrationPaymentOpen, titleCaseName } from './program'
+import { cleanPaidFor, invoicePaidFor, nameInitials, paymentBucket, paymentMethodLabel, programFromInvoiceText, registrationPaymentOpen, titleCaseName } from './program'
+import { studentNameFromEvent } from './names'
 
 test('csv reads debit and credit columns', () => {
   const parsed = parseStatementCsv([
@@ -74,6 +75,17 @@ test('recent payment descriptions collapse to a short label', () => {
   assert.equal(cleanPaidFor('N/A', 'class5'), 'Car course · payment')
   assert.equal(cleanPaidFor('', 'unknown'), 'Payment')
   assert.equal(titleCaseName('SAMIR KHAN'), 'Samir Khan')
+  assert.equal(titleCaseName('Lakhbir singh'), 'Lakhbir Singh')
+  assert.equal(titleCaseName('Samir Khan'), 'Samir Khan')
+  assert.equal(nameInitials('Mbogning Lontsie Jeff Adams'), 'ML')
+})
+
+test('up next reads only the student name from html notes', () => {
+  const notes = 'Ralph Wendell Romero<br>Phone: 5149290118<br>Transmission: Automatic<br>ClassNumber: 12<br>ClassNumberEnd: 12</p>'
+  assert.equal(studentNameFromEvent('Truck Class 12 (Auto) - Ralph Wendell Romero', notes), 'Ralph Wendell Romero')
+  assert.equal(studentNameFromEvent('Session 1 - Amina', 'Phone: 5145550101<br>Student: amina khan'), 'amina khan')
+  assert.equal(studentNameFromEvent('Session 1 - Amina', 'Phone: 5145550101'), 'Amina')
+  assert.equal(studentNameFromEvent('Truck Class 12 (Auto) - Name', ''), 'Name')
 })
 
 test('invoice wording can name the program', () => {
