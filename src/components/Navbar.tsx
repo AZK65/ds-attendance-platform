@@ -24,7 +24,6 @@ const PRIMARY_ITEMS = [
   { href: '/scheduling', label: 'Schedule', icon: Home },
   { href: '/groups', label: 'Groups', icon: Users },
   { href: '/students', label: 'Students', icon: UserPlus },
-  { href: '/truck-progress', label: 'Truck progress', icon: Truck },
   { href: '/certificate', label: 'Certificates', icon: Award },
   { href: '/invoice', label: 'Invoices', icon: Receipt },
   { href: '/inbox', label: 'Inbox', icon: MessageCircle },
@@ -32,6 +31,7 @@ const PRIMARY_ITEMS = [
 
 // Tabs tucked under the "More" dropdown to keep the bar uncrowded.
 const MORE_ITEMS = [
+  { href: '/truck-progress', label: 'Truck progress', icon: Truck },
   { href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { href: '/leads', label: 'Leads', icon: Target },
   { href: '/kiosks', label: 'Kiosks', icon: Monitor },
