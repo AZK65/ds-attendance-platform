@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+if (!process.argv.includes('--log-driver') || !process.argv.includes('none')) process.exit(2)
 process.stdin.resume()
 process.stdin.on('end', () => {
   console.log(JSON.stringify({ type: 'roster', participants: [

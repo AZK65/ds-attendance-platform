@@ -1,5 +1,6 @@
 # This image is a separate test probe. It never starts the production app.
-FROM ds-attendance-platform-app:latest
+ARG QAZI_BASE_IMAGE=ds-attendance-platform-app:latest
+FROM ${QAZI_BASE_IMAGE}
 USER root
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libglib2.0-dev pkg-config libxcb-image0 libxcb-keysyms1 libxcb-randr0 \

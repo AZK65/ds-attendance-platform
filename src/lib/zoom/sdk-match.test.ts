@@ -27,3 +27,16 @@ test('unknown SDK names are never automatically matched as empty device names', 
   )
   assert.equal(learned.matched.length, 0)
 })
+
+test('attendance matching never writes participant names or phone numbers to logs', () => {
+  const original = console.log
+  const logs: string[] = []
+  console.log = (...args: unknown[]) => { logs.push(args.map(String).join(' ')) }
+  try {
+    matchZoomToWhatsApp(
+      [{ id: '1', name: 'Private Example', join_time: '2026-01-01T10:00:00Z', leave_time: '', duration: 1 }],
+      [{ name: 'Private Example', pushName: null, phone: '15145550101' }],
+    )
+  } finally { console.log = original }
+  assert.ok(logs.every(line => !line.includes('Private Example') && !line.includes('15145550101')))
+})

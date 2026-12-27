@@ -63,7 +63,7 @@ export async function POST(request: NextRequest) {
     const hostParticipants = zoomParticipants.filter(p => p.user_email)
     const studentZoomParticipants = zoomParticipants.filter(p => !p.user_email)
     if (hostParticipants.length > 0) {
-      console.log(`[Zoom] Filtered out ${hostParticipants.length} host/licensed user(s): ${hostParticipants.map(p => p.name).join(', ')}`)
+      console.log(`[Zoom] Filtered out ${hostParticipants.length} host/licensed user(s)`)
     }
     console.log(`[Zoom] ${studentZoomParticipants.length} student participants after filtering`)
 
@@ -90,7 +90,6 @@ export async function POST(request: NextRequest) {
       // Filter out every school staff admin, not only the group owner.
       const students = whatsappMembers.filter(m => !m.isAdmin && !m.isSuperAdmin)
       console.log(`[Zoom] After filtering staff admins: ${students.length} students`)
-      console.log(`[Zoom] Student names:`, students.map(s => s.name || s.pushName || s.phone))
 
       // Load learned matches from database
       const learnedMatches = await prisma.zoomNameMatch.findMany()

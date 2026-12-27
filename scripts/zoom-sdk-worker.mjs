@@ -25,6 +25,8 @@ async function worker() {
   if (typeof secret !== 'string' || secret.trim() !== secret || secret.length < 16 || /[\r\n]/.test(secret)) throw new Error('Internal authentication is not configured')
   const allowed = process.env.ZOOM_ATTENDANCE_MEETING_ID || ''
   if (!/^\d{9,15}$/.test(allowed)) throw new Error('Configure the approved Zoom meeting number')
+  const workerImage = process.env.ZOOM_ATTENDANCE_IMAGE || 'qazi-zoom-attendance:1.1.0'
+  if (!/^qazi-zoom-attendance:1\.[01]\.0$/.test(workerImage)) throw new Error('Invalid attendance worker image')
   const endpoint = new URL(process.env.ZOOM_ATTENDANCE_ENDPOINT || 'https://qazidrivingschool.ca/api/zoom/sdk-roster')
   if (endpoint.protocol !== 'https:' || endpoint.hostname !== 'qazidrivingschool.ca' || endpoint.pathname !== '/api/zoom/sdk-roster' || endpoint.search || endpoint.hash || endpoint.username || endpoint.password) throw new Error('Invalid attendance endpoint')
   const headers = { 'x-internal-secret': secret, 'content-type': 'application/json' }
@@ -43,7 +45,7 @@ async function worker() {
     const obf = await getObfToken(vaultDir)
     const jwt = makeSdkJwt(stored.clientId, stored.clientSecret, target.meetingId)
     const runId = randomUUID()
-    const child = spawn('docker', ['run', '--rm', '--init', '-i', '--name', 'qazi-zoom-attendance-live', '--cpus=.35', '--memory=512m', '--pids-limit=256', 'qazi-zoom-attendance:1.0.0'], { stdio: ['pipe', 'pipe', 'pipe'] })
+    const child = spawn('docker', ['run', '--rm', '--init', '-i', '--log-driver', 'none', '--name', 'qazi-zoom-attendance-live', '--cpus=.35', '--memory=512m', '--pids-limit=256', workerImage], { stdio: ['pipe', 'pipe', 'pipe'] })
     current = { process: child, meetingId: target.meetingId, meetingUUID: target.meetingUUID, runId }
     const run = current
     child.stdin.on('error', () => {})
