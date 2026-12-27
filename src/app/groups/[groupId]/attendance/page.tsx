@@ -60,6 +60,7 @@ interface SSEData {
   // store has no record of it — meaning we can't see participants until
   // the user marks them manually.
   webhookMissing?: boolean
+  sdkRosterConnected?: boolean
   meetingId: string | null
   topic: string | null
   startTime: string | null
@@ -305,7 +306,19 @@ export default function LiveAttendancePage() {
             the webhook stream nor the Dashboard API gave us participants.
             (Dashboard API requires Business+; on lower plans we can only
             see joins via webhooks.) */}
-        {isLive && liveData?.webhookMissing && (
+        {isLive && sseConnected && liveData?.sdkRosterConnected === true && (
+          <div className="mb-4 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800 dark:border-emerald-900/50 dark:bg-emerald-950/30 dark:text-emerald-200">
+            Zoom participant sync is connected. Review unmatched names before saving attendance.
+          </div>
+        )}
+
+        {isLive && (!sseConnected || liveData?.sdkRosterConnected === false) && !liveData?.webhookMissing && (
+          <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200">
+            Live participant sync is unavailable. Some students may be missing; check Zoom and match them manually.
+          </div>
+        )}
+
+        {isLive && liveData?.webhookMissing && liveData?.sdkRosterConnected !== true && (
           <div className="mb-4 p-4 border border-amber-200 bg-amber-50 dark:bg-amber-950/30 dark:border-amber-900/50 rounded-lg flex items-start gap-3">
             <AlertTriangle className="h-5 w-5 text-amber-600 mt-0.5 shrink-0" />
             <div className="text-sm">

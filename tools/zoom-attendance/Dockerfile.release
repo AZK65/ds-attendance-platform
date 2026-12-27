@@ -1,0 +1,8 @@
+# The release build is isolated from the running service. Its dependency base
+# is the exact image currently deployed; the application source is rebuilt.
+FROM ds-attendance-platform-app:latest
+WORKDIR /app
+COPY . .
+ARG NEXT_PUBLIC_GOOGLE_MAPS_KEY
+ENV NEXT_PUBLIC_GOOGLE_MAPS_KEY=$NEXT_PUBLIC_GOOGLE_MAPS_KEY
+RUN QAZI_DISABLE_BACKGROUND_JOBS=1 NEXT_TELEMETRY_DISABLED=1 npm run build

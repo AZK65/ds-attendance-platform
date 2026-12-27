@@ -513,6 +513,10 @@ function namesMatch(name1: string, name2: string, debug = false): boolean {
     console.log(`[namesMatch] Comparing "${name1}" (norm: "${n1}") vs "${name2}" (norm: "${n2}")`)
   }
 
+  // Empty normalized names (for example a device-only Zoom name) are not
+  // evidence of identity, even when both sides normalize to the same value.
+  if (!n1 || !n2) return false
+
   // Exact match
   if (n1 === n2) {
     if (debug) console.log(`  -> MATCH: exact`)
@@ -635,10 +639,15 @@ export function matchZoomToWhatsApp(
     }
     const existing = aggregatedZoom.get(normalized)
     if (existing) {
-      // Sum up duration, keep earliest join and latest leave
+      // SDK snapshots and webhook events can describe the same connection.
+      // Adding both durations would double-count time; use the larger observed
+      // interval whenever SDK evidence is involved. Preserve the existing
+      // behavior for separate webhook/report entries.
       aggregatedZoom.set(normalized, {
         ...existing,
-        duration: existing.duration + zp.duration,
+        duration: existing.id.startsWith('sdk:') || zp.id.startsWith('sdk:')
+          ? Math.max(existing.duration, zp.duration)
+          : existing.duration + zp.duration,
         join_time: new Date(zp.join_time) < new Date(existing.join_time) ? zp.join_time : existing.join_time,
         leave_time: new Date(zp.leave_time) > new Date(existing.leave_time) ? zp.leave_time : existing.leave_time
       })
@@ -675,6 +684,10 @@ export function matchZoomToWhatsApp(
 
   // Phase 1: Apply learned matches first
   for (const [normalizedZoom, zp] of aggregatedZoom) {
+    // Generic/device-only display names can be used by different students
+    // from class to class; require a fresh manual match instead of learning
+    // them as a permanent identity.
+    if (!normalizedZoom) continue
     // Try raw name first, then normalized name (handles "Ahmed (iPhone)" matching learned "Ahmed")
     const learnedPhone = learnedByZoomName.get(zp.name.toLowerCase()) || learnedByZoomName.get(normalizedZoom)
     if (!learnedPhone) continue

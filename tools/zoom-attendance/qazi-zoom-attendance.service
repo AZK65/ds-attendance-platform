@@ -1,0 +1,22 @@
+[Unit]
+Description=Qazi Zoom attendance participant
+After=docker.service network-online.target
+Requires=docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/qazi-zoom-attendance
+Environment=ZOOM_SDK_VAULT_DIR=/var/lib/qazi-zoom-attendance
+EnvironmentFile=/etc/qazi-zoom-attendance.conf
+ExecStart=/usr/bin/node /opt/qazi-zoom-attendance/zoom-sdk-worker.mjs
+Restart=always
+RestartSec=15
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/qazi-zoom-attendance
+
+[Install]
+WantedBy=multi-user.target

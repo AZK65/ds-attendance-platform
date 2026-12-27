@@ -59,8 +59,8 @@ export async function autoSaveAttendanceOnMeetingEnd(opts: AutoSaveOptions): Pro
     name: p.user_name,
     user_email: '',
     join_time: p.join_time,
-    leave_time: endedAt.toISOString(),
-    duration: Math.max(1, Math.floor((endedAt.getTime() - new Date(p.join_time).getTime()) / 1000)),
+    leave_time: p.last_seen || endedAt.toISOString(),
+    duration: Math.max(1, Math.floor(((p.last_seen ? Math.min(endedAt.getTime(), new Date(p.last_seen).getTime()) : endedAt.getTime()) - new Date(p.join_time).getTime()) / 1000)),
   }))
 
   // Pull every cached group + its members in one query. We use the

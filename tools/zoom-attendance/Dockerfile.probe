@@ -1,0 +1,18 @@
+# This image is a separate test probe. It never starts the production app.
+FROM ds-attendance-platform-app:latest
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libglib2.0-dev pkg-config libxcb-image0 libxcb-keysyms1 libxcb-randr0 \
+    libxcb-shape0 libxcb-shm0 libxcb-xfixes0 libxcb-xtest0 libx11-xcb1 \
+    libxkbcommon-x11-0 libgl1 libegl1 libgbm1 xvfb xauth xz-utils
+WORKDIR /opt/qazi-zoom-probe
+COPY zoom-meeting-sdk-linux_x86_64-7.1.5.4432.tar.xz /tmp/zoom-sdk.tar.xz
+RUN mkdir -p /opt/zoom-sdk && tar -xJf /tmp/zoom-sdk.tar.xz -C /opt/zoom-sdk && \
+    ln -s /opt/zoom-sdk/libmeetingsdk.so /opt/zoom-sdk/libmeetingsdk.so.1
+COPY native_probe.cpp roster_snapshot.cpp roster_snapshot.h ./
+RUN g++ -std=c++17 -O2 -Wall -Wextra -I/opt/zoom-sdk/h \
+    $(pkg-config --cflags glib-2.0) native_probe.cpp roster_snapshot.cpp \
+    -L/opt/zoom-sdk -lmeetingsdk $(pkg-config --libs glib-2.0) -o /usr/local/bin/qazi-zoom-probe
+ENV LD_LIBRARY_PATH=/opt/zoom-sdk:/opt/zoom-sdk/qt_libs/Qt/lib
+ENV QT_PLUGIN_PATH=/opt/zoom-sdk/qt_libs/Qt/plugins
+ENTRYPOINT ["xvfb-run", "-a", "/usr/local/bin/qazi-zoom-probe"]
