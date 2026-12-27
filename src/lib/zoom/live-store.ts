@@ -8,6 +8,9 @@ interface LiveParticipant {
   user_id: string
   join_time: string
   email?: string
+  // For SDK observations this is the last confirmed sighting, not an
+  // invented departure time. join_time is first observation, not true join.
+  last_seen?: string
 }
 
 export interface ManualOverride {
@@ -31,6 +34,7 @@ export type StateChangeListener = () => void
 
 // Module-level singleton
 let currentMeeting: LiveMeetingState | null = null
+let lastSdkSnapshot: { meetingUUID: string; receivedAt: number } | null = null
 
 // Listeners notified on every state change
 const listeners: Set<StateChangeListener> = new Set()
@@ -179,7 +183,7 @@ function notifyListeners() {
   schedulePersist()
 }
 
-function getParticipantsList(): Array<{ user_name: string; user_id: string; join_time: string }> {
+function getParticipantsList(): LiveParticipant[] {
   if (!currentMeeting) return []
   return Array.from(currentMeeting.participants.values())
 }
@@ -344,6 +348,59 @@ export function getCurrentState() {
   }
 }
 
+// An SDK roster is supplemental evidence, never a replacement for webhook
+// participants or staff overrides. Only accept an identified live instance;
+// recurring meeting numbers alone cannot distinguish different classes.
+export function mergeSdkRoster(input: {
+  meetingId: string
+  meetingUUID: string
+  runId: string
+  participants: Array<{ sessionId: number; name: string; staffRole: boolean }>
+}): { accepted: boolean; added: number } {
+  if (!currentMeeting?.isLive || !currentMeeting.meetingUUID ||
+      currentMeeting.meetingId !== input.meetingId ||
+      currentMeeting.meetingUUID !== input.meetingUUID ||
+      !/^[a-f0-9-]{36}$/.test(input.runId)) {
+    return { accepted: false, added: 0 }
+  }
+  const wasConnected = getSdkRosterConnected()
+  lastSdkSnapshot = { meetingUUID: input.meetingUUID, receivedAt: Date.now() }
+  let changed = false
+  let added = 0
+  const observedAt = new Date().toISOString()
+  for (const p of input.participants) {
+    if (p.staffRole) continue
+    const base = `sdk:${input.runId}:${p.sessionId}`
+    let id = base
+    let suffix = 0
+    let existing = currentMeeting.participants.get(id)
+    // A rename or a reused SDK session ID is new evidence; never overwrite
+    // an earlier name that staff may already have matched.
+    while (existing && existing.user_name !== p.name) {
+      id = `${base}:${++suffix}`
+      existing = currentMeeting.participants.get(id)
+    }
+    if (!existing) {
+      currentMeeting.participants.set(id, {
+        user_id: id, user_name: p.name, join_time: observedAt, last_seen: observedAt,
+      })
+      added++
+      changed = true
+    } else if (existing.last_seen !== observedAt) {
+      existing.last_seen = observedAt
+      changed = true
+    }
+  }
+  if (changed || !wasConnected) notifyListeners()
+  return { accepted: true, added }
+}
+
+export function getSdkRosterConnected(now = Date.now()): boolean {
+  return Boolean(currentMeeting?.isLive && currentMeeting.meetingUUID && lastSdkSnapshot &&
+    lastSdkSnapshot.meetingUUID === currentMeeting.meetingUUID &&
+    now >= lastSdkSnapshot.receivedAt && now - lastSdkSnapshot.receivedAt <= 45_000)
+}
+
 // Used when a meeting is already live but our webhook stream missed
 // meeting.started — we hydrate the store from a Zoom API snapshot. Safe
 // to call when there's an existing meeting; it merges new participants in
@@ -353,7 +410,7 @@ export function hydrateFromApi(input: {
   meetingUUID?: string
   topic?: string
   startTime?: string
-  participants: Array<{ id: string; user_name: string; join_time: string; email?: string }>
+  participants: Array<{ id: string; user_name: string; join_time: string; email?: string; last_seen?: string }>
 }): number {
   cancelWipe()
   const before = snapshot()
@@ -378,11 +435,16 @@ export function hydrateFromApi(input: {
   let added = 0
   for (const p of input.participants) {
     if (p.email && hostEmails.includes(p.email.toLowerCase())) continue
-    if (!currentMeeting.participants.has(p.id)) added++
+    const existing = currentMeeting.participants.get(p.id)
+    if (!existing) added++
+    const sdkLastSeen = p.id.startsWith('sdk:')
+      ? [existing?.last_seen, p.last_seen].filter((s): s is string => Boolean(s)).sort().at(-1)
+      : undefined
     currentMeeting.participants.set(p.id, {
       user_name: p.user_name || 'Unknown',
       user_id: p.id,
       join_time: p.join_time || new Date().toISOString(),
+      ...(sdkLastSeen ? { last_seen: sdkLastSeen } : {}),
     })
   }
   if (added > 0) {
@@ -411,6 +473,7 @@ export async function restorePersistedLiveState(): Promise<number> {
         user_name: participant.user_name,
         join_time: participant.join_time,
         email: participant.email,
+        last_seen: participant.last_seen,
       })),
     })
   } catch (err) {

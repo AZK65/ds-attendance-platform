@@ -50,6 +50,7 @@ interface ManualOverrideData {
 interface SSEData {
   type: string
   isLive: boolean
+  sdkRosterConnected?: boolean
   meetingId: string | null
   topic: string | null
   startTime: string | null
@@ -240,6 +241,12 @@ export default function TeacherAttendancePage() {
             </Button>
           </div>
         </motion.div>
+
+        {isLive && (!sseConnected || liveData?.sdkRosterConnected === false) && (
+          <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200">
+            Live participant sync is unavailable. Some students may be missing; check Zoom and match them manually.
+          </div>
+        )}
 
         {/* Not Live State */}
         {!isLive && !liveData?.participantCount && (

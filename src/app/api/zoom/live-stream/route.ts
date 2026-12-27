@@ -6,6 +6,7 @@ import {
   getManualOverrides,
   hydrateFromApi,
   hydrateFromDb,
+  getSdkRosterConnected,
 } from '@/lib/zoom/live-store'
 import { matchZoomToWhatsApp, getMeetingDetails, getLiveMeetingParticipants } from '@/lib/zoom/client'
 import { getGroupMembers } from '@/lib/group-sync'
@@ -132,6 +133,7 @@ export async function GET(request: NextRequest) {
       type: 'state',
       isLive: currentState.isLive,
       webhookMissing,
+      sdkRosterConnected: getSdkRosterConnected(),
       meetingId: currentState.meetingId,
       topic: currentState.topic,
       startTime: currentState.startTime,
@@ -196,7 +198,7 @@ export async function GET(request: NextRequest) {
 }
 
 function computeMatchedData(
-  participants: Array<{ user_name: string; user_id: string; join_time: string }>,
+  participants: Array<{ user_name: string; user_id: string; join_time: string; last_seen?: string }>,
   whatsappStudents: Array<{ name: string | null; pushName: string | null; phone: string }>,
   learnedMatches: Array<{ zoomName: string; whatsappPhone: string; whatsappName: string }>
 ) {
@@ -225,7 +227,9 @@ function computeMatchedData(
     name: p.user_name,
     join_time: p.join_time,
     leave_time: '',
-    duration: Math.floor((Date.now() - new Date(p.join_time).getTime()) / 1000)
+    // SDK observations cannot prove continued presence after their last
+    // snapshot. Display only the interval that was actually observed.
+    duration: Math.max(0, Math.floor(((p.last_seen ? new Date(p.last_seen).getTime() : Date.now()) - new Date(p.join_time).getTime()) / 1000))
   }))
 
   const result = matchZoomToWhatsApp(zoomParticipants, whatsappStudents, learnedMatches)

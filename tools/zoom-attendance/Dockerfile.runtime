@@ -1,0 +1,4 @@
+FROM qazi-zoom-release:staged
+# No schema changes are part of this release. In particular, do not run the
+# existing image's db-push command with --accept-data-loss on startup.
+CMD ["node_modules/.bin/next", "start"]
