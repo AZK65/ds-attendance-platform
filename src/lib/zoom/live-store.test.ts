@@ -122,3 +122,31 @@ test('a name change keeps the earlier SDK observation for staff matching', () =>
   assert.ok(names.includes('Student Renamed'))
   assert.equal(store.getManualOverrides('group').length, 1)
 })
+
+test('a departure disappears from the live unmatched list but remains in attendance history', async () => {
+  const runId = '11111111-2222-4333-8444-555555555555'
+  const current = [
+    { sessionId: 91, name: 'Current Example', staffRole: false },
+    { sessionId: 92, name: 'Departing Example', staffRole: false },
+  ]
+  store.mergeSdkRoster({ meetingId: 'room', meetingUUID: 'instance-3', runId, participants: current })
+  const { GET } = await import('../../app/api/zoom/live-stream/route')
+  async function readFrame() {
+    const abort = new AbortController()
+    const response = await GET(new NextRequest('http://school.test/api/zoom/live-stream', { signal: abort.signal }))
+    const reader = response.body!.getReader()
+    const frame = new TextDecoder().decode((await reader.read()).value)
+    abort.abort()
+    return JSON.parse(frame.replace(/^data: /, '').trim())
+  }
+  const before = await readFrame()
+  assert.deepEqual(before.unmatchedZoom.map((p: { name: string }) => p.name).sort(), ['Current Example', 'Departing Example'])
+  store.mergeSdkRoster({ meetingId: 'room', meetingUUID: 'instance-3', runId, participants: [current[0]] })
+  const after = await readFrame()
+  assert.deepEqual(after.unmatchedZoom.map((p: { name: string }) => p.name), ['Current Example'])
+  assert.ok(store.getCurrentState().participants.some(p => p.user_name === 'Departing Example'))
+  assert.equal(store.getManualOverrides('group').length, 1)
+  await store.flushLiveState()
+  const saved = JSON.parse((await prisma.appPreference.findUniqueOrThrow({ where: { key: 'zoom:live-state' } })).value)
+  assert.ok(saved.currentMeeting.participants.some((p: { user_name: string }) => p.user_name === 'Departing Example'))
+})

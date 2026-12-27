@@ -1,4 +1,5 @@
-FROM qazi-zoom-release:staged
+ARG QAZI_RELEASE_IMAGE=qazi-zoom-release:staged
+FROM ${QAZI_RELEASE_IMAGE}
 # No schema changes are part of this release. In particular, do not run the
 # existing image's db-push command with --accept-data-loss on startup.
 CMD ["node_modules/.bin/next", "start"]

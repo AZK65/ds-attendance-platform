@@ -72,7 +72,7 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json()
-    console.log('Save attendance request body:', JSON.stringify(body, null, 2))
+    // Attendance names and contact details must not be written to logs.
 
     const {
       groupId,

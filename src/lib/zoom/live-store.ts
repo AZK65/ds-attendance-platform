@@ -34,7 +34,13 @@ export type StateChangeListener = () => void
 
 // Module-level singleton
 let currentMeeting: LiveMeetingState | null = null
-let lastSdkSnapshot: { meetingUUID: string; receivedAt: number } | null = null
+type SdkRosterMember = { sessionId: number; name: string; staffRole: boolean }
+let lastSdkSnapshot: {
+  meetingUUID: string
+  runId: string
+  receivedAt: number
+  participants: SdkRosterMember[]
+} | null = null
 
 // Listeners notified on every state change
 const listeners: Set<StateChangeListener> = new Set()
@@ -155,7 +161,7 @@ async function loadPersistedState(): Promise<void> {
             scheduleWipe(remaining)
           }
         }
-        console.log(`[Live Store] Rehydrated meeting "${cm.topic}" with ${participantsMap.size} participant(s)`)
+        console.log(`[Live Store] Rehydrated ${participantsMap.size} participant(s)`)
       }
     }
 
@@ -214,7 +220,7 @@ export function handleMeetingStarted(payload: {
     isLive: true,
   }
   console.log(
-    `[Live Store] Meeting started: ${object.topic} (${object.id})` +
+    `[Live Store] Meeting started` +
     (sameRoom ? ` — same room, preserving ${currentMeeting.participants.size} participants` : ''),
   )
   notifyListeners()
@@ -230,7 +236,7 @@ export function handleMeetingEnded(payload: {
     && (!currentMeeting.meetingUUID || currentMeeting.meetingUUID === payload.object.uuid)) {
     currentMeeting.isLive = false
     currentMeeting.endedAt = new Date().toISOString()
-    console.log(`[Live Store] Meeting ended: ${currentMeeting.topic}`)
+    console.log('[Live Store] Meeting ended')
     notifyListeners()
     // Keep the participant list around for 3 hours after meeting.ended.
     // Two reasons:
@@ -281,7 +287,7 @@ export function handleParticipantJoined(payload: {
   const hostEmails = (process.env.ZOOM_HOST_EMAILS || '')
     .split(',').map(s => s.trim().toLowerCase()).filter(Boolean)
   if (participant.email && hostEmails.includes(participant.email.toLowerCase())) {
-    console.log(`[Live Store] Skipping host: ${participant.user_name} (${participant.email})`)
+    console.log('[Live Store] Skipping configured host')
     return
   }
 
@@ -291,7 +297,7 @@ export function handleParticipantJoined(payload: {
     join_time: participant.join_time || new Date().toISOString()
   })
 
-  console.log(`[Live Store] Participant joined: ${participant.user_name} (${currentMeeting.participants.size} total)`)
+  console.log(`[Live Store] Participant joined (${currentMeeting.participants.size} observations total)`)
   notifyListeners()
 }
 
@@ -330,10 +336,10 @@ export function handleParticipantLeft(payload: {
       join_time: participant.leave_time || new Date().toISOString(),
       email: participant.email,
     })
-    console.log(`[Live Store] Recovered attendee from leave event: ${participant.user_name}`)
+    console.log('[Live Store] Recovered attendee from leave event')
     notifyListeners()
   } else {
-    console.log(`[Live Store] Participant left: ${participant.user_name} (retained for attendance)`)
+    console.log('[Live Store] Participant left (retained for attendance)')
   }
 }
 
@@ -355,7 +361,7 @@ export function mergeSdkRoster(input: {
   meetingId: string
   meetingUUID: string
   runId: string
-  participants: Array<{ sessionId: number; name: string; staffRole: boolean }>
+  participants: SdkRosterMember[]
 }): { accepted: boolean; added: number } {
   if (!currentMeeting?.isLive || !currentMeeting.meetingUUID ||
       currentMeeting.meetingId !== input.meetingId ||
@@ -364,7 +370,10 @@ export function mergeSdkRoster(input: {
     return { accepted: false, added: 0 }
   }
   const wasConnected = getSdkRosterConnected()
-  lastSdkSnapshot = { meetingUUID: input.meetingUUID, receivedAt: Date.now() }
+  const previousRoster = wasConnected ? JSON.stringify(lastSdkSnapshot?.participants) : null
+  const participants = input.participants.map(p => ({ ...p }))
+  const rosterChanged = previousRoster !== JSON.stringify(participants) || lastSdkSnapshot?.runId !== input.runId
+  lastSdkSnapshot = { meetingUUID: input.meetingUUID, runId: input.runId, receivedAt: Date.now(), participants }
   let changed = false
   let added = 0
   const observedAt = new Date().toISOString()
@@ -391,7 +400,7 @@ export function mergeSdkRoster(input: {
       changed = true
     }
   }
-  if (changed || !wasConnected) notifyListeners()
+  if (changed || rosterChanged || !wasConnected) notifyListeners()
   return { accepted: true, added }
 }
 
@@ -399,6 +408,20 @@ export function getSdkRosterConnected(now = Date.now()): boolean {
   return Boolean(currentMeeting?.isLive && currentMeeting.meetingUUID && lastSdkSnapshot &&
     lastSdkSnapshot.meetingUUID === currentMeeting.meetingUUID &&
     now >= lastSdkSnapshot.receivedAt && now - lastSdkSnapshot.receivedAt <= 45_000)
+}
+
+// The current roster is deliberately separate from retained attendance. A
+// missing or stale snapshot is unknown, not proof that everyone left.
+export function getCurrentSdkParticipants(): LiveParticipant[] | null {
+  if (!getSdkRosterConnected() || !lastSdkSnapshot) return null
+  const snapshot = lastSdkSnapshot
+  return snapshot.participants.filter(p => !p.staffRole).map(p => {
+    const base = `sdk:${snapshot.runId}:${p.sessionId}`
+    const observed = Array.from(currentMeeting?.participants.values() || [])
+      .find(row => (row.user_id === base || row.user_id.startsWith(`${base}:`)) && row.user_name === p.name)
+    const at = new Date(snapshot.receivedAt).toISOString()
+    return observed || { user_id: base, user_name: p.name, join_time: at, last_seen: at }
+  })
 }
 
 // Used when a meeting is already live but our webhook stream missed
@@ -509,7 +532,7 @@ export function setManualOverride(
     setBy,
     setAt: new Date().toISOString()
   })
-  console.log(`[Live Store] Manual override set: ${phone} -> ${zoomName} (by ${setBy})`)
+  console.log('[Live Store] Manual override set')
   notifyListeners()
 }
 
@@ -517,7 +540,7 @@ export function removeManualOverride(groupId: string, phone: string): void {
   const groupOverrides = manualOverrides.get(groupId)
   if (groupOverrides) {
     groupOverrides.delete(phone)
-    console.log(`[Live Store] Manual override removed: ${phone}`)
+    console.log('[Live Store] Manual override removed')
     notifyListeners()
   }
 }

@@ -505,13 +505,9 @@ function editDistance(a: string, b: string): number {
 // Check if two names match (strict matching)
 // Requires first name match. Last-name-only matches are rejected to avoid
 // false positives (e.g. "Ahmed Khan" should NOT match "Sara Khan").
-function namesMatch(name1: string, name2: string, debug = false): boolean {
+function namesMatch(name1: string, name2: string): boolean {
   const n1 = normalizeName(name1)
   const n2 = normalizeName(name2)
-
-  if (debug) {
-    console.log(`[namesMatch] Comparing "${name1}" (norm: "${n1}") vs "${name2}" (norm: "${n2}")`)
-  }
 
   // Empty normalized names (for example a device-only Zoom name) are not
   // evidence of identity, even when both sides normalize to the same value.
@@ -519,7 +515,6 @@ function namesMatch(name1: string, name2: string, debug = false): boolean {
 
   // Exact match
   if (n1 === n2) {
-    if (debug) console.log(`  -> MATCH: exact`)
     return true
   }
 
@@ -527,13 +522,8 @@ function namesMatch(name1: string, name2: string, debug = false): boolean {
   const parts1 = n1.split(' ').filter(p => p.length > 1)
   const parts2 = n2.split(' ').filter(p => p.length > 1)
 
-  if (debug) {
-    console.log(`  parts1: [${parts1.join(', ')}], parts2: [${parts2.join(', ')}]`)
-  }
-
   // If either has no valid parts, can't match
   if (parts1.length === 0 || parts2.length === 0) {
-    if (debug) console.log(`  -> NO MATCH: no valid parts`)
     return false
   }
 
@@ -541,7 +531,6 @@ function namesMatch(name1: string, name2: string, debug = false): boolean {
   const sorted1 = [...parts1].sort().join(' ')
   const sorted2 = [...parts2].sort().join(' ')
   if (sorted1 === sorted2) {
-    if (debug) console.log(`  -> MATCH: same parts in different order`)
     return true
   }
 
@@ -572,16 +561,10 @@ function namesMatch(name1: string, name2: string, debug = false): boolean {
     // For 3+ part names: require at least 2 matching parts
     const requiredMatches = minParts <= 2 ? minParts : Math.max(2, Math.ceil(maxParts * 0.6))
 
-    if (debug) {
-      console.log(`  matchCount: ${matchCount}, required: ${requiredMatches} (min: ${minParts}, max: ${maxParts})`)
-    }
-
     if (matchCount >= requiredMatches) {
-      if (debug) console.log(`  -> MATCH: ${matchCount}/${maxParts} parts matched (needed ${requiredMatches})`)
       return true
     }
 
-    if (debug) console.log(`  -> NO MATCH: only ${matchCount}/${maxParts} parts matched (needed ${requiredMatches})`)
     return false
   }
 
@@ -593,18 +576,15 @@ function namesMatch(name1: string, name2: string, debug = false): boolean {
   if (multiParts.length === 1) {
     // Both are single names — just compare them directly
     if (partsMatch(singlePart, multiParts[0])) {
-      if (debug) console.log(`  -> MATCH: single names match "${singlePart}" ≈ "${multiParts[0]}"`)
       return true
     }
   } else {
     // Single name must match the first name of the multi-part name
     if (partsMatch(singlePart, multiParts[0])) {
-      if (debug) console.log(`  -> MATCH: single name matches first name "${singlePart}" ≈ "${multiParts[0]}"`)
       return true
     }
   }
 
-  if (debug) console.log(`  -> NO MATCH`)
   return false
 }
 
@@ -634,7 +614,6 @@ export function matchZoomToWhatsApp(
   for (const zp of zoomParticipants) {
     const normalized = normalizeName(zp.name)
     if (EXCLUDED_ZOOM_NAMES.has(normalized)) {
-      console.log(`[Zoom Match] Skipping excluded admin/host: "${zp.name}"`)
       continue
     }
     const existing = aggregatedZoom.get(normalized)
@@ -655,11 +634,6 @@ export function matchZoomToWhatsApp(
       aggregatedZoom.set(normalized, { ...zp })
     }
   }
-
-  // Build a list of all Zoom names for debugging
-  const zoomNames = [...aggregatedZoom.values()].map(zp => zp.name)
-  console.log('[Zoom Match] Zoom participants:', zoomNames)
-  console.log('[Zoom Match] Learned matches available:', learnedMatches.length)
 
   // Build lookup from learned matches: zoomName (lowercase) -> whatsappPhone
   // Store both the raw lowercase name and the normalized name for matching
@@ -707,7 +681,6 @@ export function matchZoomToWhatsApp(
     })
     matchedWhatsAppPhones.add(member.phone)
     matchedZoomNames.add(normalizedZoom)
-    console.log(`[Zoom Match] ✓ LEARNED MATCH: "${zp.name}" -> "${member.name}" (+${member.phone})`)
   }
 
   // Phase 2: Fuzzy match remaining members
@@ -723,14 +696,12 @@ export function matchZoomToWhatsApp(
     let foundMatch = false
     let bestMatch: { zp: ZoomParticipant; normalized: string } | null = null
 
-    console.log(`\n[Zoom Match] Trying to match WhatsApp: "${waName}"`)
-
     for (const [normalizedZoom, zp] of aggregatedZoom) {
       if (matchedZoomNames.has(normalizedZoom)) {
         continue
       }
 
-      const isMatch = namesMatch(waName, zp.name, true)
+      const isMatch = namesMatch(waName, zp.name)
       if (isMatch) {
         bestMatch = { zp, normalized: normalizedZoom }
         break
@@ -750,11 +721,9 @@ export function matchZoomToWhatsApp(
       matchedWhatsAppPhones.add(wa.phone)
       matchedZoomNames.add(bestMatch.normalized)
       foundMatch = true
-      console.log(`[Zoom Match] ✓ MATCHED: "${waName}" -> "${zp.name}"`)
     }
 
     if (!foundMatch) {
-      console.log(`[Zoom Match] ✗ NO MATCH for: "${waName}"`)
       absent.push({ name: waName, phone: wa.phone })
     }
   }

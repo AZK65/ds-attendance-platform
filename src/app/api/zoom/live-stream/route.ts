@@ -7,6 +7,7 @@ import {
   hydrateFromApi,
   hydrateFromDb,
   getSdkRosterConnected,
+  getCurrentSdkParticipants,
 } from '@/lib/zoom/live-store'
 import { matchZoomToWhatsApp, getMeetingDetails, getLiveMeetingParticipants } from '@/lib/zoom/client'
 import { getGroupMembers } from '@/lib/group-sync'
@@ -126,6 +127,13 @@ export async function GET(request: NextRequest) {
       learnedMatches
     )
 
+    // Attendance uses everyone observed during the class. The unmatched
+    // picker is a live roster and must not keep people who have left.
+    const currentSdkParticipants = getCurrentSdkParticipants()
+    const liveUnmatched = currentSdkParticipants === null
+      ? []
+      : computeMatchedData(currentSdkParticipants, whatsappStudents, learnedMatches).unmatchedZoom
+
     // Get manual overrides for this group
     const overrides = groupId ? getManualOverrides(groupId) : []
 
@@ -139,6 +147,7 @@ export async function GET(request: NextRequest) {
       startTime: currentState.startTime,
       participantCount: currentState.participants.length,
       ...matchedData,
+      unmatchedZoom: liveUnmatched,
       manualOverrides: overrides,
       timestamp: new Date().toISOString()
     }
