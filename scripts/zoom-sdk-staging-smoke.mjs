@@ -1,4 +1,4 @@
-// Run only in an isolated staging container with the backup DB mounted read-only.
+// Run only in an isolated staging container using a disposable copy of the backup DB.
 import { randomUUID } from 'node:crypto'
 
 const headers = { 'x-internal-secret': process.env.INTERNAL_AUTH_SECRET, 'content-type': 'application/json' }
