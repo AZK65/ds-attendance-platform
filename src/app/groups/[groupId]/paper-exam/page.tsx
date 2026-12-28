@@ -24,6 +24,7 @@ import {
   Loader2,
   MessageCircle,
   MoreHorizontal,
+  Printer,
   RefreshCw,
   ScanLine,
   Send,
@@ -306,12 +307,19 @@ export default function PaperExamModePage() {
               ))}
             </select>
           )}
-          {data.session && data.stats.submitted > 0 && (
-            <Button variant="outline" asChild>
-              <a href={`/api/groups/${encodeURIComponent(groupId)}/paper-exam/download?sessionId=${encodeURIComponent(data.session.id)}`}>
-                <Download /> Download all
-              </a>
-            </Button>
+          {data.session && data.stats.pages > 0 && (
+            <>
+              <Button variant="outline" asChild>
+                <a href={`/api/groups/${encodeURIComponent(groupId)}/paper-exam/print?sessionId=${encodeURIComponent(data.session.id)}`} target="_blank" rel="noopener noreferrer" title="Open a letter-size PDF ready to print">
+                  <Printer /> Print all
+                </a>
+              </Button>
+              <Button variant="outline" asChild>
+                <a href={`/api/groups/${encodeURIComponent(groupId)}/paper-exam/download?sessionId=${encodeURIComponent(data.session.id)}`}>
+                  <Download /> Download all
+                </a>
+              </Button>
+            </>
           )}
           {active && (
             <Button variant="outline" onClick={() => sendInstructions.mutate()} disabled={sendInstructions.isPending}>
