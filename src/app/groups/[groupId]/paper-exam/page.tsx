@@ -310,7 +310,7 @@ export default function PaperExamModePage() {
           {data.session && data.stats.pages > 0 && (
             <>
               <Button variant="outline" asChild>
-                <a href={`/api/groups/${encodeURIComponent(groupId)}/paper-exam/print?sessionId=${encodeURIComponent(data.session.id)}`} target="_blank" rel="noopener noreferrer" title="Open a letter-size PDF ready to print">
+                <a href={`/api/groups/${encodeURIComponent(groupId)}/paper-exam/print?sessionId=${encodeURIComponent(data.session.id)}`} target="_blank" rel="noopener noreferrer" title="Print the latest photo per student on Letter paper">
                   <Printer /> Print all
                 </a>
               </Button>

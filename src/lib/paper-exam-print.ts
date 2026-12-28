@@ -10,6 +10,32 @@ export interface PrintableExamSource {
   mimetype: string
 }
 
+type ExamPage = { mimetype: string; createdAt: Date; pageNumber: number }
+
+/** A later photo replaces an earlier attempt for printing only. Keep PDF-only submissions printable. */
+export function selectExamPrintPages<T extends {
+  contactId: string | null
+  studentKey: string
+  extractedAnswers: string | null
+  pages: ExamPage[]
+}>(submissions: T[]) {
+  const selected = new Map<string, { page: T['pages'][number]; extractedAnswers: string | null }>()
+  for (const submission of submissions) {
+    const key = submission.contactId ? `contact:${submission.contactId}` : `student:${submission.studentKey}`
+    for (const page of submission.pages) {
+      const previous = selected.get(key)?.page
+      if (previous) {
+        const photo = page.mimetype.startsWith('image/')
+        const wasPhoto = previous.mimetype.startsWith('image/')
+        const newer = page.createdAt.getTime() - previous.createdAt.getTime() || page.pageNumber - previous.pageNumber
+        if (photo === wasPhoto ? newer <= 0 : !photo) continue
+      }
+      selected.set(key, { page, extractedAnswers: submission.extractedAnswers })
+    }
+  }
+  return [...selected.values()]
+}
+
 /** Fit every original page to one letter sheet without cropping or distortion. */
 export async function createLetterExamPdf(sources: PrintableExamSource[]): Promise<Uint8Array> {
   const output = await PDFDocument.create()

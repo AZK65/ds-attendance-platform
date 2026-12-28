@@ -4,7 +4,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/db'
 import { PAPER_EXAM_DIR } from '@/lib/paper-exam'
 import { buildMarkedPaperExamPage } from '@/lib/paper-exam-marking'
-import { createLetterExamPdf, type PrintableExamSource } from '@/lib/paper-exam-print'
+import { createLetterExamPdf, selectExamPrintPages, type PrintableExamSource } from '@/lib/paper-exam-print'
 import { paperExamResultIsVerified } from '@/lib/paper-exam-result'
 
 export const runtime = 'nodejs'
@@ -25,19 +25,17 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     const root = path.resolve(PAPER_EXAM_DIR)
     const sources: PrintableExamSource[] = []
     let totalBytes = 0
-    for (const submission of session.submissions) {
-      for (const page of submission.pages) {
-        const filePath = path.resolve(page.filePath)
-        if (!filePath.startsWith(`${root}${path.sep}`)) throw new Error('Invalid exam page path')
-        // Never print an unverified AI grade as an official result.
-        const marked = page.mimetype.startsWith('image/') && paperExamResultIsVerified(submission.extractedAnswers)
-          ? await buildMarkedPaperExamPage(page.id, { requireVerified: true })
-          : null
-        const bytes = marked ? marked.bytes : await fs.readFile(filePath)
-        totalBytes += bytes.length
-        if (totalBytes > 200 * 1024 * 1024) throw new Error('Exam files are too large to print together')
-        sources.push({ bytes, mimetype: marked ? marked.contentType : page.mimetype })
-      }
+    for (const { page, extractedAnswers } of selectExamPrintPages(session.submissions)) {
+      const filePath = path.resolve(page.filePath)
+      if (!filePath.startsWith(`${root}${path.sep}`)) throw new Error('Invalid exam page path')
+      // Never print an unverified AI grade as an official result.
+      const marked = page.mimetype.startsWith('image/') && paperExamResultIsVerified(extractedAnswers)
+        ? await buildMarkedPaperExamPage(page.id, { requireVerified: true })
+        : null
+      const bytes = marked ? marked.bytes : await fs.readFile(filePath)
+      totalBytes += bytes.length
+      if (totalBytes > 200 * 1024 * 1024) throw new Error('Exam files are too large to print together')
+      sources.push({ bytes, mimetype: marked ? marked.contentType : page.mimetype })
     }
     if (!sources.length) return NextResponse.json({ error: 'There are no exam pages to print' }, { status: 404 })
 

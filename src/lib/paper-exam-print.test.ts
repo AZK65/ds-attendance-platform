@@ -2,7 +2,28 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import sharp from 'sharp'
 import { degrees, PDFDocument, rgb, StandardFonts } from 'pdf-lib'
-import { createLetterExamPdf, LETTER_SIZE } from './paper-exam-print'
+import { createLetterExamPdf, LETTER_SIZE, selectExamPrintPages } from './paper-exam-print'
+
+test('print all selects the latest photo per student and keeps its own grade', () => {
+  const first = { mimetype: 'image/jpeg', pageNumber: 1, createdAt: new Date(1) }
+  const second = { ...first, pageNumber: 2 }
+  const latest = { ...first, createdAt: new Date(2) }
+  const pdf = { ...first, mimetype: 'application/pdf', createdAt: new Date(3) }
+  const base = { contactId: null, studentKey: 'a', extractedAnswers: null, pages: [second, first] }
+  const result = selectExamPrintPages([
+    base,
+    { ...base, studentKey: 'b', contactId: 'same' },
+    { ...base, studentKey: 'c', contactId: 'same', pages: [latest, pdf], extractedAnswers: 'latest-grade' },
+    { ...base, studentKey: 'd', pages: [pdf] },
+    { ...base, studentKey: 'empty', pages: [] },
+  ])
+  assert.deepEqual(result, [
+    { page: second, extractedAnswers: null },
+    { page: latest, extractedAnswers: 'latest-grade' },
+    { page: pdf, extractedAnswers: null },
+  ])
+  assert.equal(base.pages.length, 2)
+})
 
 test('fits photos and every PDF page onto individual letter sheets', async () => {
   const portrait = await sharp({ create: { width: 800, height: 1200, channels: 3, background: '#f87171' } }).jpeg().toBuffer()
