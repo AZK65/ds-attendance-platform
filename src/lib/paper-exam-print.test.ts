@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import sharp from 'sharp'
-import { degrees, PDFDocument, rgb, StandardFonts } from 'pdf-lib'
+import { degrees, PDFDocument, PDFRawStream, rgb, StandardFonts } from 'pdf-lib'
 import { createLetterExamPdf, LETTER_SIZE, selectExamPrintPages } from './paper-exam-print'
 
 test('print all selects the latest photo per student and keeps its own grade', () => {
@@ -43,6 +43,21 @@ test('fits photos and every PDF page onto individual letter sheets', async () =>
   const result = await PDFDocument.load(bytes)
   assert.equal(result.getPageCount(), 4)
   for (const page of result.getPages()) assert.deepEqual([page.getWidth(), page.getHeight()], LETTER_SIZE)
+})
+
+test('shrinks camera photos and preserves a prepared JPEG without a second lossy encode', async () => {
+  const photo = await sharp({ create: { width: 2400, height: 3000, channels: 3, background: '#ccc' } }).jpeg().toBuffer()
+  const marked = await sharp(photo).resize(700).jpeg({ quality: 83 }).toBuffer()
+  const pdf = await PDFDocument.load(await createLetterExamPdf([
+    { bytes: photo, mimetype: 'image/jpeg' },
+    { bytes: marked, mimetype: 'image/jpeg', printReadyJpeg: true },
+  ]))
+  const jpgs = pdf.context.enumerateIndirectObjects().flatMap(([, stream]) =>
+    stream instanceof PDFRawStream && stream.getContents()[0] === 0xff ? [Buffer.from(stream.getContents())] : [])
+  assert.equal(jpgs.length, 2)
+  const resized = await sharp(jpgs[0]).metadata()
+  assert.deepEqual([resized.width, resized.height], [1080, 1350])
+  assert.ok(jpgs[1].equals(marked))
 })
 
 test('does not silently omit empty, corrupt or unsupported files', async () => {

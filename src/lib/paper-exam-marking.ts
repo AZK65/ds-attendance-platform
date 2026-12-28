@@ -3,6 +3,7 @@ import path from 'path'
 import sharp from 'sharp'
 import { prisma } from '@/lib/db'
 import { PAPER_EXAM_DIR } from '@/lib/paper-exam'
+import { PRINT_JPEG, PRINT_PHOTO_SIZE } from '@/lib/paper-exam-print'
 import { paperExamResultIsVerified, parseStoredPaperExamResult } from '@/lib/paper-exam-result'
 
 function escapeXml(value: string) {
@@ -32,7 +33,7 @@ function safeFilename(value: string) {
     .replace(/^-|-$/g, '') || 'paper-exam'
 }
 
-export async function buildMarkedPaperExamPage(pageId: string, options?: { requireVerified?: boolean }) {
+export async function buildMarkedPaperExamPage(pageId: string, options?: { requireVerified?: boolean; forPrint?: boolean }) {
   const page = await prisma.paperExamPage.findUnique({
     where: { id: pageId },
     include: { submission: { include: { session: true } } },
@@ -53,9 +54,10 @@ export async function buildMarkedPaperExamPage(pageId: string, options?: { requi
   const wrong = Array.isArray(result.wrong) ? result.wrong : []
   const details = wrong.map(question => `Q${question}`)
 
-  const normalized = await sharp(await fs.readFile(safePath(page.filePath)), { failOn: 'none' })
-    .rotate()
-    .png()
+  const original = sharp(await fs.readFile(safePath(page.filePath)), { failOn: 'none' }).rotate()
+  // Resize before drawing the overlay so small type remains sharp. Raw pixels
+  // avoid a full camera-resolution PNG encode/decode for every printed sheet.
+  const normalized = await (options?.forPrint ? original.resize(PRINT_PHOTO_SIZE).raw() : original.png())
     .toBuffer({ resolveWithObject: true })
   const width = normalized.info.width
   const baseHeight = normalized.info.height
@@ -111,10 +113,10 @@ export async function buildMarkedPaperExamPage(pageId: string, options?: { requi
     </svg>
   `)
 
-  const bytes = await sharp(normalized.data)
+  const bytes = await sharp(normalized.data, options?.forPrint ? { raw: normalized.info } : {})
     .composite([{ input: overlay, top: 0, left: 0 }])
     .flatten({ background: '#ffffff' })
-    .jpeg({ quality: 92, chromaSubsampling: '4:4:4' })
+    .jpeg(options?.forPrint ? PRINT_JPEG : { quality: 92, chromaSubsampling: '4:4:4' })
     .toBuffer()
 
   return {

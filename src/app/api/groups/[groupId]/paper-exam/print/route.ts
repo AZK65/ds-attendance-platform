@@ -30,12 +30,12 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
       if (!filePath.startsWith(`${root}${path.sep}`)) throw new Error('Invalid exam page path')
       // Never print an unverified AI grade as an official result.
       const marked = page.mimetype.startsWith('image/') && paperExamResultIsVerified(extractedAnswers)
-        ? await buildMarkedPaperExamPage(page.id, { requireVerified: true })
+        ? await buildMarkedPaperExamPage(page.id, { requireVerified: true, forPrint: true })
         : null
       const bytes = marked ? marked.bytes : await fs.readFile(filePath)
       totalBytes += bytes.length
       if (totalBytes > 200 * 1024 * 1024) throw new Error('Exam files are too large to print together')
-      sources.push({ bytes, mimetype: marked ? marked.contentType : page.mimetype })
+      sources.push({ bytes, mimetype: marked ? marked.contentType : page.mimetype, printReadyJpeg: Boolean(marked) })
     }
     if (!sources.length) return NextResponse.json({ error: 'There are no exam pages to print' }, { status: 404 })
 

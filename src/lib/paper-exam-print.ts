@@ -4,10 +4,15 @@ import sharp from 'sharp'
 export const LETTER_SIZE: [number, number] = [612, 792]
 const PRINT_MARGIN = 18 // A quarter inch for ordinary non-borderless printers.
 const MAX_PRINT_PAGES = 500
+// 135 pixels/inch across the printable 8 × 10.5 inches. Only downsample the
+// print copy; original photos and individual downloads stay full resolution.
+export const PRINT_PHOTO_SIZE = { width: 1080, height: 1418, fit: 'inside', withoutEnlargement: true } as const
+export const PRINT_JPEG = { quality: 72, chromaSubsampling: '4:2:0' }
 
 export interface PrintableExamSource {
   bytes: Uint8Array
   mimetype: string
+  printReadyJpeg?: boolean
 }
 
 type ExamPage = { mimetype: string; createdAt: Date; pageNumber: number }
@@ -44,11 +49,16 @@ export async function createLetterExamPdf(sources: PrintableExamSource[]): Promi
 
   for (const source of sources) {
     if (source.mimetype.startsWith('image/')) {
-      const jpg = await sharp(Buffer.from(source.bytes), { failOn: 'error' })
-        .rotate()
-        .flatten({ background: '#ffffff' })
-        .jpeg({ quality: 92, chromaSubsampling: '4:4:4' })
-        .toBuffer()
+      // Marked photos are already oriented and resized. Embed their JPEG
+      // stream directly rather than decoding and compressing the grade twice.
+      const jpg = source.printReadyJpeg && source.mimetype === 'image/jpeg'
+        ? source.bytes
+        : await sharp(source.bytes, { failOn: 'error' })
+          .rotate()
+          .resize(PRINT_PHOTO_SIZE)
+          .flatten({ background: '#ffffff' })
+          .jpeg(PRINT_JPEG)
+          .toBuffer()
       const image = await output.embedJpg(jpg)
       const scale = Math.min(availableWidth / image.width, availableHeight / image.height)
       const width = image.width * scale
