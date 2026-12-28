@@ -7,6 +7,7 @@ import { prisma } from '@/lib/db'
 import { getStudentById, searchStudents, type StudentRecord } from '@/lib/external-db'
 import { getPricing, type ClassPricing } from '@/lib/pricing'
 import { buildMedicalDeclarationPdf } from '@/lib/medical-pdf'
+import { pdfSignatureBytes } from '@/lib/pdf-signature'
 import { buildRegistrationTermsPdf } from '@/lib/registration-terms-pdf'
 import { readRegistrationTermsSnapshot } from '@/lib/registration-terms'
 import { PAPER_EXAM_DIR } from '@/lib/paper-exam'
@@ -143,9 +144,10 @@ async function buildClass5AgreementPdf(registration: {
 
   if (signature) {
     try {
+      const signatureBytes = await pdfSignatureBytes(signature.bytes)
       const image = signature.extension === 'jpg'
-        ? await doc.embedJpg(signature.bytes)
-        : await doc.embedPng(signature.bytes)
+        ? await doc.embedJpg(signatureBytes)
+        : await doc.embedPng(signatureBytes)
       const page = doc.getPage(1)
       const scale = Math.min(190 / image.width, 22 / image.height)
       page.drawLine({ start: { x: 57, y: 111 }, end: { x: 278, y: 111 }, thickness: 0.7, color: rgb(0, 0, 0) })

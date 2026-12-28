@@ -10,6 +10,7 @@ import {
 } from '@/lib/booklet-format'
 import { BRAND } from '@/lib/brand'
 import { logoDataUrl } from '@/lib/brand-assets'
+import { pdfSignatureUrl } from '@/lib/pdf-signature'
 import {
   CLASS1_PRACTICAL_CLASS_COUNT,
   CLASS1_PRACTICAL_HOURS,
@@ -163,8 +164,8 @@ const BrandStripe = ({ bleed }: { bleed: number }) => React.createElement(View, 
   React.createElement(View, { style: styles.stripeGreen }),
 )
 
-const BrandLockup = ({ children }: { children: React.ReactNode }) => React.createElement(View, { style: styles.headerBrand },
-  logoDataUrl() ? React.createElement(Image, { src: logoDataUrl() as string, style: styles.logo }) : null,
+const BrandLockup = ({ children, logo }: { children?: React.ReactNode; logo: string | null }) => React.createElement(View, { style: styles.headerBrand },
+  logo ? React.createElement(Image, { src: logo, style: styles.logo }) : null,
   React.createElement(View, { style: { flex: 1 } }, children),
 )
 
@@ -219,7 +220,7 @@ function truckRows(signatures: AttendanceSignatureInput[]) {
 
 const theoryCell = (session: TheoryBookletSession) => {
   if (session.basis === 'signature' && session.signatureDataUrl) {
-    return React.createElement(Image, { src: session.signatureDataUrl, style: styles.truckSigImage })
+    return React.createElement(Image, { src: pdfSignatureUrl(session.signatureDataUrl), style: styles.truckSigImage })
   }
   if (session.basis === 'admin_confirmed') {
     return React.createElement(Text, null, session.displayEn)
@@ -242,7 +243,7 @@ const instructorNameCell = (name: string | null | undefined, number: string | nu
 
 const instructorSignatureCell = (src: string | null | undefined) => {
   if (!src) return React.createElement(Text, { style: styles.pending }, '—')
-  return React.createElement(Image, { src, style: styles.truckSigImage })
+  return React.createElement(Image, { src: pdfSignatureUrl(src), style: styles.truckSigImage })
 }
 
 const TruckTableHeader = () => React.createElement(View, { style: [styles.row, styles.headerRowTable], fixed: true },
@@ -259,7 +260,7 @@ const TruckSignatureTable = ({ rows }: { rows: TruckRow[] }) => React.createElem
     classNameCell(row.label, row.netLabel),
     React.createElement(Text, { style: styles.truckDate }, row.date),
     React.createElement(View, { style: styles.truckSig },
-      React.createElement(Image, { src: row.signature, style: styles.truckSigImage }),
+      React.createElement(Image, { src: pdfSignatureUrl(row.signature), style: styles.truckSigImage }),
     ),
     React.createElement(View, { style: styles.truckInstructor }, instructorNameCell(row.instructorName, row.instructorNo)),
     React.createElement(View, { style: styles.truckSig }, instructorSignatureCell(row.instructorSignature)),
@@ -322,7 +323,7 @@ const PracticalClassTable = ({ rows }: { rows: PracticalBookletRow[] }) => React
     React.createElement(Text, { style: styles.truckDate }, row.when || ''),
     React.createElement(View, { style: styles.truckSig },
       row.studentSignature
-        ? React.createElement(Image, { src: row.studentSignature, style: styles.truckSigImage })
+        ? React.createElement(Image, { src: pdfSignatureUrl(row.studentSignature), style: styles.truckSigImage })
         : React.createElement(Text, { style: styles.pending }, ''),
     ),
     React.createElement(View, { style: styles.truckInstructor }, row.when ? instructorNameCell(row.instructorName, row.instructorNo) : React.createElement(Text, { style: styles.pending }, '')),
@@ -330,7 +331,9 @@ const PracticalClassTable = ({ rows }: { rows: PracticalBookletRow[] }) => React
   )),
 )
 
-const TruckDocument = ({ signatures, studentName, phone, theory, practicalRows }: Omit<AttendancePdfInput, 'isTruck'>) => {
+type AttendanceDocumentProps = Omit<AttendancePdfInput, 'isTruck'> & { logo: string | null }
+
+const TruckDocument = ({ signatures, studentName, phone, theory, practicalRows, logo }: AttendanceDocumentProps) => {
   const rows = truckRows(signatures)
   const practical = resolvePracticalRows(signatures, practicalRows)
   const signedPractical = practical.filter(row => !!row.studentSignature).length
@@ -365,7 +368,7 @@ const TruckDocument = ({ signatures, studentName, phone, theory, practicalRows }
     React.createElement(Page, { size: 'LETTER', style: [styles.page, styles.truckPage], wrap: true },
       React.createElement(BrandStripe, { bleed: 22 }),
       React.createElement(View, { style: styles.headerRow },
-        React.createElement(BrandLockup, null,
+        React.createElement(BrandLockup, { logo },
           React.createElement(Text, { style: styles.eyebrow }, 'QAZI DRIVING SCHOOL'),
           React.createElement(Text, { style: styles.title }, 'Class 1 attendance record'),
           React.createElement(Text, { style: styles.subtitle }, `Student: ${studentName}   Phone: ${phone}`),
@@ -426,7 +429,7 @@ function carPhase(row: CarRow): 1 | 2 | 3 | 4 {
   return 1
 }
 
-const CarDocument = ({ signatures, studentName, phone }: Omit<AttendancePdfInput, 'isTruck'>) => {
+const CarDocument = ({ signatures, studentName, phone, logo }: AttendanceDocumentProps) => {
   const rows: CarRow[] = signatures.map(signature => ({
     kind: signature.moduleNumber != null ? 'module' : signature.sortieNumber != null ? 'sortie' : 'other',
     n: signature.moduleNumber ?? signature.sortieNumber ?? null,
@@ -450,7 +453,7 @@ const CarDocument = ({ signatures, studentName, phone }: Omit<AttendancePdfInput
         : items.map((row, index) => React.createElement(View, { key: index, style: styles.row, wrap: false },
             React.createElement(Text, { style: styles.cellLabel }, row.label),
             React.createElement(Text, { style: styles.cellDate }, row.date),
-            React.createElement(Image, { src: row.signature, style: styles.sigImage }),
+            React.createElement(Image, { src: pdfSignatureUrl(row.signature), style: styles.sigImage }),
           )),
     ),
   )
@@ -459,7 +462,7 @@ const CarDocument = ({ signatures, studentName, phone }: Omit<AttendancePdfInput
     React.createElement(Page, { size: 'LETTER', style: styles.page },
       React.createElement(BrandStripe, { bleed: 36 }),
       React.createElement(View, { style: styles.headerRow },
-        React.createElement(BrandLockup, null,
+        React.createElement(BrandLockup, { logo },
           React.createElement(Text, { style: styles.title }, 'Driver Education - Attendance Sheet'),
           React.createElement(Text, { style: styles.subtitle }, `Student: ${studentName}   Phone: ${phone}`),
           React.createElement(Text, { style: styles.subtitle }, `${signatures.length} signed sessions`),
@@ -474,8 +477,7 @@ const CarDocument = ({ signatures, studentName, phone }: Omit<AttendancePdfInput
 }
 
 export async function buildSignatureAttendancePdf(input: AttendancePdfInput) {
-  const document = input.isTruck
-    ? TruckDocument(input)
-    : CarDocument({ signatures: input.signatures, studentName: input.studentName, phone: input.phone })
+  const props = { ...input, logo: await logoDataUrl() }
+  const document = input.isTruck ? TruckDocument(props) : CarDocument(props)
   return renderToBuffer(document)
 }

@@ -95,4 +95,11 @@
 @media print {
   .platform-nav, .platform-skip-link { display: none; }
   .platform-shell { background: white; }
+  .platform-shell, .platform-shell * {
+    box-shadow: none !important;
+    text-shadow: none !important;
+    backdrop-filter: none !important;
+    animation: none !important;
+    transition: none !important;
+  }
 }

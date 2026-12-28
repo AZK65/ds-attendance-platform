@@ -1,6 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import PDFDocument from 'pdfkit'
+import sharp from 'sharp'
 import { BRAND, logoHeightForWidth } from './brand'
 
 export const LOGO_FILE = path.join(process.cwd(), 'public', 'qazi-logo.png')
@@ -10,10 +11,26 @@ export function readLogoBytes(): Buffer {
   return fs.readFileSync(LOGO_FILE)
 }
 
-export function logoDataUrl(): string | null {
+// The widest letterhead is 150 pt. Keep one small, opaque JPEG in memory
+// instead of making the printer composite a full-resolution PNG and alpha mask.
+// Email attachments and the website still use the original wordmark.
+let printLogo: Promise<Buffer> | undefined
+export function printLogoBytes() {
+  printLogo ??= sharp(LOGO_FILE)
+    .resize({ width: 360, withoutEnlargement: true })
+    .flatten({ background: BRAND.surface })
+    .jpeg({ quality: 85 })
+    .toBuffer()
+    .catch(error => {
+      printLogo = undefined
+      throw error
+    })
+  return printLogo
+}
+
+export async function logoDataUrl(): Promise<string | null> {
   try {
-    if (!fs.existsSync(LOGO_FILE)) return null
-    return `data:image/png;base64,${readLogoBytes().toString('base64')}`
+    return `data:image/jpeg;base64,${(await printLogoBytes()).toString('base64')}`
   } catch {
     return null
   }
@@ -39,19 +56,16 @@ function drawStripe(doc: PdfDoc, height = 6) {
   doc.restore()
 }
 
-/** Repeat the colour bar on pages after the first. Call before any addPage. */
-export function usePdfKitChrome(doc: PdfDoc) {
-  doc.on('pageAdded', () => drawStripe(doc))
-}
-
 /** First-page wordmark. Leaves the cursor under the logo and the fill colour on ink. */
-export function drawPdfKitLetterhead(doc: PdfDoc, logoWidth = 150) {
+export async function drawPdfKitLetterhead(doc: PdfDoc, logoWidth = 150) {
+  doc.on('pageAdded', () => drawStripe(doc))
   drawStripe(doc)
   const logoHeight = logoHeightForWidth(logoWidth)
   const x = (doc.page.width - logoWidth) / 2
   const y = 16
-  if (fs.existsSync(LOGO_FILE)) {
-    doc.image(LOGO_FILE, x, y, { width: logoWidth })
+  const logo = await printLogoBytes().catch(() => null)
+  if (logo) {
+    doc.image(logo, x, y, { width: logoWidth })
     doc.y = y + logoHeight + 10
   } else {
     doc.y = 36

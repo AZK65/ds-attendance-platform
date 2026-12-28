@@ -86,7 +86,7 @@ const styles = StyleSheet.create({
   header: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    marginBottom: 30,
+    marginBottom: 14,
   },
   headerLeft: {
     flexDirection: 'row',
@@ -107,7 +107,7 @@ const styles = StyleSheet.create({
   infoRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    marginBottom: 25,
+    marginBottom: 12,
   },
   schoolInfo: {
     fontSize: 9,
@@ -141,11 +141,11 @@ const styles = StyleSheet.create({
   dividerThick: {
     borderBottomWidth: 2,
     borderBottomColor: BRAND.blue,
-    marginBottom: 20,
+    marginBottom: 12,
   },
   // Bill To
   billToSection: {
-    marginBottom: 25,
+    marginBottom: 12,
   },
   billToLabel: {
     fontSize: 9,
@@ -252,8 +252,8 @@ const styles = StyleSheet.create({
   },
   // Notes
   notesSection: {
-    marginTop: 18,
-    paddingTop: 12,
+    marginTop: 10,
+    paddingTop: 8,
     borderTopWidth: 1,
     borderTopColor: '#e0e0e0',
   },
@@ -549,7 +549,7 @@ function InvoiceDocument({ data, logoSrc }: { data: InvoiceData; logoSrc: string
 }
 
 export async function buildInvoicePdf(body: InvoiceData) {
-  const element = InvoiceDocument({ data: body, logoSrc: logoDataUrl() })
+  const element = InvoiceDocument({ data: body, logoSrc: await logoDataUrl() })
   return renderToBuffer(element)
 }
 

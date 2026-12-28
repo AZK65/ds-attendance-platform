@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { PDFDocument, rgb, PDFName, StandardFonts } from 'pdf-lib'
+import { PDFCheckBox, PDFDocument, PDFTextField, rgb, PDFName, StandardFonts } from 'pdf-lib'
 import bwipjs from 'bwip-js'
 
 interface CertificateFormData {
@@ -58,11 +58,6 @@ interface CertificateFormData {
 export async function POST(request: NextRequest) {
   try {
     const formData: CertificateFormData = await request.json()
-    console.log('=== GENERATE INPUT ===')
-    console.log('licenceNumber:', JSON.stringify(formData.licenceNumber))
-    console.log('registrationDate:', JSON.stringify(formData.registrationDate))
-    console.log('expiryDate:', JSON.stringify(formData.expiryDate))
-    console.log('name:', JSON.stringify(formData.name))
 
     if (!formData.templatePdf) {
       return NextResponse.json(
@@ -79,35 +74,33 @@ export async function POST(request: NextRequest) {
     // Get the form from the PDF
     const form = pdfDoc.getForm()
 
-    // Get all field names for debugging
-    const fields = form.getFields()
-    const fieldNames = fields.map(f => f.getName())
-    console.log('=== ALL PDF FORM FIELDS ===')
-    fieldNames.forEach(name => console.log('  "' + name + '"'))
-    console.log('=== Total: ' + fieldNames.length + ' fields ===')
+    // pdf-lib's named getters walk the form tree. Index it once for both pages.
+    const textFields = new Map<string, PDFTextField>()
+    const checkboxes = new Map<string, PDFCheckBox>()
 
     // The uploaded template may look blank in the viewer while still carrying
     // values from the certificate it was created from. Always reset every
     // editable field before applying this student's data. Otherwise an empty
     // form value (especially a future module/session date) leaves the previous
     // student's value in the generated PDF.
-    for (const fieldName of fieldNames) {
-      try { form.getTextField(fieldName).setText('') } catch { /* not a text field */ }
-      try { form.getCheckBox(fieldName).uncheck() } catch { /* not a checkbox */ }
+    for (const field of form.getFields()) {
+      if (field instanceof PDFTextField) {
+        textFields.set(field.getName(), field)
+        field.setText('')
+      } else if (field instanceof PDFCheckBox) {
+        checkboxes.set(field.getName(), field)
+        field.uncheck()
+      }
     }
-
-    // Track which fields were successfully set
-    const successfulFields: string[] = []
 
     // Helper to check a checkbox - tries multiple variations
     const setCheckbox = (variations: string[], checked: boolean = true) => {
       if (!checked) return
       for (const fieldName of variations) {
         try {
-          const field = form.getCheckBox(fieldName)
+          const field = checkboxes.get(fieldName)
+          if (!field) continue
           field.check()
-          successfulFields.push(fieldName)
-          console.log('✓ Checked "' + fieldName + '"')
         } catch {
           // Field not found
         }
@@ -119,15 +112,14 @@ export async function POST(request: NextRequest) {
       if (!value) return
       for (const fieldName of variations) {
         try {
-          const field = form.getTextField(fieldName)
+          const field = textFields.get(fieldName)
+          if (!field) continue
           // Remove maxLength constraint if value exceeds it
           const maxLen = field.getMaxLength()
           if (maxLen !== undefined && value.length > maxLen) {
             field.setMaxLength(undefined)
           }
           field.setText(value)
-          successfulFields.push(fieldName)
-          console.log('✓ Set "' + fieldName + '" = "' + value + '"')
         } catch {
           // Continue to next variation
         }
@@ -171,8 +163,8 @@ export async function POST(request: NextRequest) {
     // Driver's License Number - Page 2: "Numero de Permis"
     // (not detected by pdf-lib on page 1, but exists on page 2)
     // Set white background on the field to cover old static text baked into the PDF
-    try {
-      const permisField = form.getTextField('Numero de Permis')
+    const permisField = textFields.get('Numero de Permis')
+    if (permisField) {
       const licenceNumber = formData.licenceNumber || ''
       const maxLen = permisField.getMaxLength()
       if (maxLen !== undefined && licenceNumber.length > maxLen) {
@@ -190,10 +182,6 @@ export async function POST(request: NextRequest) {
       permisField.setText(formattedLicence)
       const font = await pdfDoc.embedFont(StandardFonts.Helvetica)
       permisField.updateAppearances(font)
-      successfulFields.push('Numero de Permis')
-      console.log('✓ Set "Numero de Permis" = "' + licenceNumber + '" (with white background)')
-    } catch (e) {
-      console.log('✗ Failed to set Numero de Permis:', e)
     }
 
     // Registration Date - "Date5_af_date"
@@ -287,7 +275,6 @@ export async function POST(request: NextRequest) {
       try {
         // Strip spaces from the formatted attestation number to get raw digits
         const rawAttestation = formData.attestationNumber.replace(/\s+/g, '')
-        console.log('Generating barcode for attestation: "' + rawAttestation + '"')
 
         // Generate barcode as PNG using bwip-js
         const barcodeBuffer = await bwipjs.toBuffer({
@@ -324,7 +311,6 @@ export async function POST(request: NextRequest) {
             width: barcodeWidth,
             height: barcodeHeight,
           })
-          console.log('✓ Barcode drawn on page 1')
         }
 
         // Draw on Page 2
@@ -343,19 +329,13 @@ export async function POST(request: NextRequest) {
             width: barcodeWidth,
             height: barcodeHeight,
           })
-          console.log('✓ Barcode drawn on page 2')
         }
 
-        successfulFields.push('BARCODE')
       } catch (barcodeError) {
         console.error('Barcode generation failed:', barcodeError)
         // Continue without barcode - don't fail the whole PDF
       }
     }
-
-    console.log('\n=== SUMMARY ===')
-    console.log('Successfully set: ' + successfulFields.length + ' fields')
-    console.log('=== END ===\n')
 
     const pdfBytes = await pdfDoc.save()
 

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import PDFDocument from 'pdfkit'
 import { BRAND } from '@/lib/brand'
-import { drawPdfKitLetterhead, usePdfKitChrome } from '@/lib/brand-assets'
+import { drawPdfKitLetterhead } from '@/lib/brand-assets'
 
 // School information constants
 const SCHOOL_INFO = {
@@ -41,8 +41,7 @@ export async function POST(request: NextRequest) {
     const chunks: Buffer[] = []
 
     doc.on('data', (chunk) => chunks.push(chunk))
-    usePdfKitChrome(doc)
-    drawPdfKitLetterhead(doc)
+    await drawPdfKitLetterhead(doc)
 
     // School info line
     doc.fontSize(10).font('Helvetica').fillColor('#374151')

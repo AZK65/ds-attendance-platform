@@ -25,42 +25,8 @@ import { useSearchParams } from 'next/navigation'
 import { motion, AnimatePresence } from 'motion/react'
 import { StudentSearchAutocomplete, type StudentResult, type DBStudent, type WhatsAppContact } from '@/components/StudentSearchAutocomplete'
 import { AddressAutocomplete } from '@/components/AddressAutocomplete'
-import { PDFDocument } from 'pdf-lib'
+import { printPdf3Copies } from '@/lib/invoice-print'
 import { computeInvoiceTotals } from '@/lib/invoice-totals'
-
-// Print helper: triplicates PDF pages for 3 copies and prints in B&W
-async function printPdf3Copies(pdfBlobUrl: string) {
-  const response = await fetch(pdfBlobUrl)
-  const originalBytes = await response.arrayBuffer()
-  const originalDoc = await PDFDocument.load(originalBytes)
-  const tripleDoc = await PDFDocument.create()
-
-  // Copy all pages 3 times
-  for (let copy = 0; copy < 3; copy++) {
-    const pages = await tripleDoc.copyPages(originalDoc, originalDoc.getPageIndices())
-    for (const page of pages) {
-      tripleDoc.addPage(page)
-    }
-  }
-
-  const tripleBytes = await tripleDoc.save()
-  const blob = new Blob([tripleBytes as unknown as ArrayBuffer], { type: 'application/pdf' })
-  const url = URL.createObjectURL(blob)
-
-  const printFrame = document.createElement('iframe')
-  printFrame.style.display = 'none'
-  printFrame.src = url
-  document.body.appendChild(printFrame)
-  printFrame.onload = () => {
-    setTimeout(() => {
-      printFrame.contentWindow?.print()
-      setTimeout(() => {
-        document.body.removeChild(printFrame)
-        URL.revokeObjectURL(url)
-      }, 1000)
-    }, 500)
-  }
-}
 
 // Types
 interface LineItem {

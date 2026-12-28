@@ -1,7 +1,8 @@
 import { PDFDocument, PDFFont, StandardFonts, rgb } from 'pdf-lib'
 import type { RegistrationTermsSnapshot } from './registration-terms'
 import { BRAND, hexToUnit, logoHeightForWidth } from './brand'
-import { readLogoBytes } from './brand-assets'
+import { printLogoBytes } from './brand-assets'
+import { pdfSignatureBytes } from './pdf-signature'
 
 export interface RegistrationTermsPdfInput {
   studentName: string
@@ -95,7 +96,7 @@ export async function buildRegistrationTermsPdf(input: RegistrationTermsPdfInput
   const logoWidth = 62
   const logoHeight = logoHeightForWidth(logoWidth)
   try {
-    const logo = await doc.embedPng(readLogoBytes())
+    const logo = await doc.embedJpg(await printLogoBytes())
     page.drawImage(logo, { x: LEFT, y: PAGE_HEIGHT - 40, width: logoWidth, height: logoHeight })
   } catch { /* header text still identifies the school */ }
   page.drawText('QAZI DRIVING SCHOOL', { x: LEFT + logoWidth + 8, y: PAGE_HEIGHT - 34, size: 8.5, font: bold, color: ink })
@@ -217,7 +218,7 @@ export async function buildRegistrationTermsPdf(input: RegistrationTermsPdfInput
     try {
       const match = /^data:image\/(png|jpe?g);base64,([\s\S]+)$/i.exec(input.signatureImage)
       if (match) {
-        const bytes = Buffer.from(match[2], 'base64')
+        const bytes = await pdfSignatureBytes(Buffer.from(match[2], 'base64'))
         const image = match[1].toLowerCase() === 'png' ? await doc.embedPng(bytes) : await doc.embedJpg(bytes)
         const scale = Math.min(175 / image.width, 24 / image.height)
         page.drawImage(image, { x: LEFT, y: footerY - image.height * scale, width: image.width * scale, height: image.height * scale })

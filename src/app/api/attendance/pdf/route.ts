@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/db'
 import PDFDocument from 'pdfkit'
 import { BRAND } from '@/lib/brand'
-import { drawPdfKitLetterhead, usePdfKitChrome } from '@/lib/brand-assets'
+import { drawPdfKitLetterhead } from '@/lib/brand-assets'
 
 export async function GET(request: NextRequest) {
   const searchParams = request.nextUrl.searchParams
@@ -35,8 +35,7 @@ export async function GET(request: NextRequest) {
     const chunks: Buffer[] = []
 
     doc.on('data', (chunk) => chunks.push(chunk))
-    usePdfKitChrome(doc)
-    drawPdfKitLetterhead(doc)
+    await drawPdfKitLetterhead(doc)
 
     doc.fontSize(20).font('Helvetica-Bold').fillColor(BRAND.blue).text('Attendance Sheet', {
       align: 'center'

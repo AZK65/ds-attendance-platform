@@ -6,6 +6,7 @@ import type { ContractInstallmentRow } from '@/lib/class1-contract-payments'
 import { formatContractDate } from '@/lib/class1-contract-signed-date'
 import { BRAND, logoHeightForWidth } from '@/lib/brand'
 import { logoDataUrl } from '@/lib/brand-assets'
+import { pdfSignatureUrl } from '@/lib/pdf-signature'
 import { formatPracticalContractHours } from '@/lib/practical-classes'
 
 // Class 1 service contract. Moved out of the register route so a script can
@@ -301,12 +302,14 @@ function ConsentBox({ checked }: { checked: boolean }) {
 
 function ContractPage({
   lang,
+  logo,
   data,
   school,
   pricing,
   rows,
 }: {
   lang: 'en' | 'fr'
+  logo: string | null
   pricing: TruckContract
   data: Class1ContractData
   school: Class1ContractSchool
@@ -415,7 +418,6 @@ function ContractPage({
     { label: lang === 'en' ? 'Closed circuit' : 'Circuit fermé', value: school.truckCircuitAddress },
   ]
 
-  const logo = logoDataUrl()
   return React.createElement(Page, { size: 'LETTER', style: styles.page },
     React.createElement(View, { style: { flexDirection: 'row', height: 5, marginHorizontal: -42, marginTop: -38, marginBottom: 2 } },
       React.createElement(View, { style: { flex: 1, backgroundColor: BRAND.blue } }),
@@ -593,7 +595,7 @@ function ContractPage({
           ),
           React.createElement(Text, { style: styles.sigFieldLabel }, t.sig.toUpperCase()),
           data.studentSignature
-            ? React.createElement(Image, { src: data.studentSignature, style: styles.sigImage })
+            ? React.createElement(Image, { src: pdfSignatureUrl(data.studentSignature), style: styles.sigImage })
             : React.createElement(View, { style: styles.sigLine },
                 React.createElement(Text, { style: styles.sigPlaceText }, ' '),
               ),
@@ -610,7 +612,7 @@ function ContractPage({
           ),
           React.createElement(Text, { style: styles.sigFieldLabel }, t.sig.toUpperCase()),
           data.repSignature
-            ? React.createElement(Image, { src: data.repSignature, style: styles.sigImage })
+            ? React.createElement(Image, { src: pdfSignatureUrl(data.repSignature), style: styles.sigImage })
             : React.createElement(View, { style: styles.sigLine },
                 React.createElement(Text, { style: styles.sigPlaceText }, ' '),
               ),
@@ -637,9 +639,11 @@ export async function renderClass1ContractPdf(input: {
   rows: readonly ContractInstallmentRow[]
 }): Promise<Buffer> {
   const pages: React.ReactElement[] = []
+  const logo = await logoDataUrl()
   if (input.lang === 'en' || input.lang === 'both') {
     pages.push(React.createElement(ContractPage, {
       lang: 'en',
+      logo,
       data: input.data,
       school: input.school,
       pricing: input.pricing,
@@ -650,6 +654,7 @@ export async function renderClass1ContractPdf(input: {
   if (input.lang === 'fr' || input.lang === 'both') {
     pages.push(React.createElement(ContractPage, {
       lang: 'fr',
+      logo,
       data: input.data,
       school: input.school,
       pricing: input.pricing,

@@ -1,7 +1,8 @@
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib'
 import { MEDICAL_CONDITIONS } from './medical'
 import { BRAND, hexToUnit, logoHeightForWidth } from './brand'
-import { readLogoBytes } from './brand-assets'
+import { printLogoBytes } from './brand-assets'
+import { pdfSignatureBytes } from './pdf-signature'
 
 export interface MedicalDeclarationPdfInput {
   fullName: string
@@ -108,7 +109,7 @@ export async function buildMedicalDeclarationPdf(input: MedicalDeclarationPdfInp
   const logoWidth = 92
   const logoHeight = logoHeightForWidth(logoWidth)
   try {
-    const logo = await doc.embedPng(readLogoBytes())
+    const logo = await doc.embedJpg(await printLogoBytes())
     page.drawImage(logo, { x: 612 - 36 - logoWidth, y: 748, width: logoWidth, height: logoHeight })
   } catch { /* the declaration still prints if the logo file cannot be read */ }
   page.drawText('Self-Declaration of Medical Information', {
@@ -200,7 +201,7 @@ export async function buildMedicalDeclarationPdf(input: MedicalDeclarationPdfInp
     try {
       const match = /^data:image\/(png|jpe?g);base64,(.+)$/i.exec(input.signatureImage)
       if (match) {
-        const bytes = Buffer.from(match[2], 'base64')
+        const bytes = await pdfSignatureBytes(Buffer.from(match[2], 'base64'))
         const image = match[1].toLowerCase() === 'png'
           ? await doc.embedPng(bytes)
           : await doc.embedJpg(bytes)

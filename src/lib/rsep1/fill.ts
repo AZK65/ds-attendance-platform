@@ -121,7 +121,8 @@ export async function buildRsep1Pdf(values: EffectiveValues): Promise<Uint8Array
   if (observation) setExclusive(form, CHECK_FIELDS.observation, observation)
 
   // Do not regenerate checkbox appearances. The SAAQ streams already draw the check.
-  return doc.save({ updateFieldAppearances: false, useObjectStreams: false })
+  // Compress the form dictionaries without flattening or changing any widgets.
+  return doc.save({ updateFieldAppearances: false, useObjectStreams: true })
 }
 
 export async function readRsep1Fields(bytes: Uint8Array) {

@@ -2188,21 +2188,24 @@ function SchedulingPage() {
     URL.revokeObjectURL(url)
   }
 
-  // Helper: convert image to base64 data URL
-  const imageToBase64 = (src: string): Promise<string> => {
+  const schedulePrintLogo = (): Promise<string> => {
     return new Promise((resolve) => {
       const img = new window.Image()
       img.crossOrigin = 'anonymous'
       img.onload = () => {
         const canvas = document.createElement('canvas')
-        canvas.width = img.width
-        canvas.height = img.height
+        canvas.width = Math.min(360, img.naturalWidth)
+        canvas.height = Math.round(canvas.width * img.naturalHeight / img.naturalWidth)
         const ctx = canvas.getContext('2d')
-        ctx?.drawImage(img, 0, 0)
-        resolve(canvas.toDataURL('image/png'))
+        if (!ctx) return resolve('')
+        ctx.fillStyle = BRAND.surface
+        ctx.fillRect(0, 0, canvas.width, canvas.height)
+        ctx.imageSmoothingQuality = 'high'
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
+        resolve(canvas.toDataURL('image/jpeg', 0.85))
       }
       img.onerror = () => resolve('')
-      img.src = src
+      img.src = '/qazi-logo.png'
     })
   }
 
@@ -2223,7 +2226,7 @@ function SchedulingPage() {
     printWindow.document.write('<html><body><p>Generating PDF...</p></body></html>')
 
     // Load logo as base64 (async)
-    const logoBase64 = await imageToBase64('/qazi-logo.png')
+    const logoBase64 = await schedulePrintLogo()
 
     const statusColIdx = headers.indexOf('Status')
     const presentColIdx = headers.indexOf('Present')
@@ -2265,10 +2268,9 @@ function SchedulingPage() {
     printWindow.document.open()
     printWindow.document.write(html)
     printWindow.document.close()
-    // Wait for logo image to load before printing
-    setTimeout(() => {
-      printWindow.print()
-    }, 500)
+    const logo = printWindow.document.images[0]
+    if (logo) await logo.decode().catch(() => undefined)
+    if (!printWindow.closed) printWindow.print()
   }
 
   // Render an event block (shared between day and week views)
